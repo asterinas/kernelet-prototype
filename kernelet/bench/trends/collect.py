@@ -217,13 +217,25 @@ def collect(path, logs, group):
     run["environment"] = env
     save(path, run)
     scratch = logs / "native-build"
-    for name, job in run["workloads"].items():
-        if group and job["host_cpus"] != group:
+    workloads = run["workloads"]
+    scheduled = [job for job in workloads.values() if job["host_cpus"]]
+    expected = set(SYSTEMS)
+    finished = sum(expected.issubset(job["systems"]) for job in scheduled)
+    total = len(scheduled)
+    skipped = len(workloads) - total
+    print(f"{finished}/{total} scheduled workloads finished, {skipped} skipped for CPU budget", flush=True)
+    actions_log = os.getenv("GITHUB_ACTIONS") == "true"
+    for name, job in workloads.items():
+        if (group and job["host_cpus"] != group) or expected.issubset(job["systems"]):
             continue
+        if actions_log:
+            print(f"::group::{name} ({finished}/{total} workloads finished)", flush=True)
         for system in SYSTEMS:
             if system in job["systems"]:
                 continue
-            print(name, system, flush=True)
+            recorded = len(expected.intersection(job["systems"]))
+            print(f"{finished}/{total} workloads finished | {name} | running {system} "
+                  f"({recorded}/{len(SYSTEMS)} systems recorded)", flush=True)
             result = measure(system, name, specs(name), scratch, logs, job["host_cpus"])
             job["systems"][system] = result
             if result["status"] == "ok":
@@ -235,7 +247,15 @@ def collect(path, logs, group):
                     if file.exists():
                         result.setdefault("artifacts", {})[label] = digest(file)
             save(path, run)
-            print(result["status"], result.get("reason", ""), flush=True)
+            if expected.issubset(job["systems"]):
+                finished += 1
+            readings = [f"{key}={metric['value']} {job['metrics'][key]['unit']}"
+                        for key, metric in result.get("metrics", {}).items() if "value" in metric]
+            detail = result.get("reason") or ", ".join(readings)
+            print(f"{finished}/{total} workloads finished | {name} | {system} {result['status']} "
+                  f"({recorded + 1}/{len(SYSTEMS)} systems recorded) {detail}".rstrip(), flush=True)
+        if actions_log:
+            print("::endgroup::", flush=True)
     if not any("value" in metric for job in run["workloads"].values()
                for result in job["systems"].values() for metric in result.get("metrics", {}).values()):
         raise SystemExit("No system produced a measurement")
