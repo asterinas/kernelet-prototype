@@ -48,12 +48,13 @@ function relativeScore(value, baseline, higher) {
 
 function metricRows(record) {
   const result = [];
+  const measuredSystems = record.systems?.includes("pvm") ? systems : historical;
   for (const [workload, job] of Object.entries(record.workloads).sort(
     ([a], [b]) => a.localeCompare(b),
   )) {
     const group = workload.split("/")[0];
     for (const [metric, definition] of Object.entries(job.metrics)) {
-      const samples = systems.map(([system]) => {
+      const samples = measuredSystems.map(([system]) => {
         const outcome = job.systems[system];
         const point = outcome?.metrics?.[metric];
         const valid =
@@ -65,9 +66,6 @@ function metricRows(record) {
             ? ""
             : point?.reason ||
               outcome?.reason ||
-              (system === "pvm" &&
-                !record.systems?.includes("pvm") &&
-                "PVM was outside this run’s inventory.") ||
               record.interruption ||
               "Measurement did not complete.",
         };
@@ -85,7 +83,7 @@ function metricRows(record) {
         shared: historical.every((_, i) => scores[i] != null),
         pair: relativeScore(
           samples[kernelet].value,
-          samples[pvm].value,
+          samples[pvm]?.value,
           definition.higher,
         ),
       });
@@ -360,9 +358,9 @@ function drawTables() {
     const table = element("table");
     const header = table.createTHead().insertRow();
     header.append(element("th", "Workload / metric"));
-    labels.forEach((label, i) => {
+    matching[0].samples.forEach((_, i) => {
       const th = element("th");
-      th.append(symbol(i), " " + label);
+      th.append(symbol(i), " " + labels[i]);
       header.append(th);
     });
     const body = table.createTBody();

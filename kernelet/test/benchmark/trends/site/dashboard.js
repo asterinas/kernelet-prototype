@@ -98,7 +98,10 @@ function render() {
   $("record").href = "../runs/" + encodeURIComponent(r.id) + ".json";
   $("tableDate").textContent = date(r) + " · " + r.sha.slice(0, 7);
   $("rows").replaceChildren();
+  if (r.systems && !r.systems.includes(selectedSystem))
+    selectedSystem = r.systems[0];
   systems.forEach(([key, label], i) => {
+    if (r.systems && !r.systems.includes(key)) return;
     const point = record(selectedRun, key);
     const row = $("rows").insertRow();
     if (key === selectedSystem) {

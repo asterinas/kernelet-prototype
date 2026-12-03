@@ -33,7 +33,7 @@ def build(history, site):
         systems = run.get("systems", ("kernelet", "asterinas", "linux", "gvisor"))
         measured = sum("value" in metric for job in run["workloads"].values()
                        for result in job["systems"].values() for metric in result.get("metrics", {}).values())
-        runs[-1].update(measured=measured, expected=sum(len(job["metrics"]) * len(systems) for job in run["workloads"].values()),
+        runs[-1].update(systems=systems, measured=measured, expected=sum(len(job["metrics"]) * len(systems) for job in run["workloads"].values()),
                         arch=run["environment"].get("arch"), cpu=run["environment"].get("cpu"),
                         boot=machine.get("boot_id_sha256"), kernel=machine.get("kernel"))
         write(site / "runs" / path.name, run)
