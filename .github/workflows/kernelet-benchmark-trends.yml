@@ -1,129 +1,47 @@
-name: Kernelet benchmark trends
+name: Check benchmark runner proxy
 
-on:
-  schedule:
-    - cron: '17 2 * * *'
-  workflow_dispatch:
-  workflow_call:
-
-permissions:
-  contents: read
+on: workflow_dispatch
+permissions: {}
 
 jobs:
-  measure:
-    if: github.repository == 'asterinas/kernelet-prototype'
+  check-proxy:
     runs-on: [self-hosted, linux, x64]
-    timeout-minutes: 355
-    env:
-      RUNSC_PLATFORM: kvm
+    timeout-minutes: 3
     steps:
-      # Previous benchmark containers can leave root-owned build directories.
-      - name: Restore ownership of the benchmark checkout
-        timeout-minutes: 3
+      - name: Check the runner and Docker daemon proxy settings
+        shell: python3 {0}
         run: |
-          if [[ -z "$(find "$GITHUB_WORKSPACE" -maxdepth 1 -mindepth 1 -print -quit)" ]]; then
-            echo "Starting with an empty benchmark checkout"
-          else
-            echo "Checking ownership of the existing benchmark checkout"
-            sudo -n chown -hR --from=root "$(id -u):$(id -g)" "$GITHUB_WORKSPACE"
-          fi
-
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-
-      - name: Freeze this revision's benchmark inventory
-        id: plan
-        run: /usr/bin/python3 kernelet/test/benchmark/trends/collect.py plan evidence/run.json
-
-      - name: Prepare the benchmark environment
-        id: image
-        run: |
-          test -c /dev/kvm
-          base="$(cat kernelet/DOCKER_IMAGE)"
-          docker pull --platform linux/amd64 "$base"
-          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$base")
-          echo "BENCH_IMAGE_ID=$digest" >> "$GITHUB_ENV"
-          docker build --build-arg "KERNELET_IMAGE=$digest" -t "kernelet-bench:$GITHUB_RUN_ID" kernelet/test/benchmark/trends
-
-      - name: Boot a gVisor sandbox using KVM
-        id: gvisor
-        continue-on-error: true
-        timeout-minutes: 3
-        run: |
-          mask=$(jq -r '.machine.core_cpus[:2] | join(",")' evidence/run.json)
-          docker run --rm --privileged --cgroupns=host --device /dev/kvm --cpuset-cpus "$mask" -e RUNSC_PLATFORM \
-            -v "$GITHUB_WORKSPACE:/root/asterinas" -w /root/asterinas "kernelet-bench:$GITHUB_RUN_ID" \
-            bash kernelet/test/benchmark/trends/run-gvisor.sh --probe 1 8192
-
-      - name: Measure each workload once per system
-        timeout-minutes: 300
-        env:
-          RUNSC_PROBE_OUTCOME: ${{ steps.gvisor.outcome }}
-        run: bash kernelet/test/benchmark/trends/measure-ci.sh
-
-      - name: Record an interruption
-        if: failure() && steps.plan.outcome == 'success'
-        run: |
-          sudo -n python3 - <<'PYTHON'
           import json
-          from pathlib import Path
-          path = Path("evidence/run.json")
-          if path.exists():
-              run = json.loads(path.read_text())
-              run["interruption"] = "Environment preparation or collection stopped. See the Actions log."
-              path.write_text(json.dumps(run))
-          PYTHON
+          import os
+          import subprocess
+          from urllib.parse import urlsplit
+          from urllib.request import proxy_bypass_environment
 
-      - name: Make checkpoints readable
-        if: always() && steps.plan.outcome == 'success'
-        run: sudo -n chmod -R a+rX evidence
+          def endpoint(value):
+              if not value:
+                  return None
+              url = urlsplit(value if "://" in value else "http://" + value)
+              host = url.hostname
+              if host in {"localhost", "::1"}:
+                  host = "127.0.0.1"
+              return host, url.port or (443 if url.scheme == "https" else 80)
 
-      - name: Save the run record
-        if: always() && steps.plan.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: benchmark-record
-          path: evidence/run.json
-          if-no-files-found: error
-
-      - name: Save diagnostic logs
-        if: always() && steps.plan.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: benchmark-logs
-          path: evidence/logs/*/*/*/*.log
-          retention-days: 14
-          if-no-files-found: ignore
-
-      - name: Remove this run's benchmark image tag
-        if: always() && steps.image.outcome == 'success'
-        run: docker image rm "kernelet-bench:$GITHUB_RUN_ID"
-
-  publish:
-    needs: measure
-    if: ${{ !cancelled() && github.repository == 'asterinas/kernelet-prototype' }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Append the checkpoint to benchmark-data
-        run: |
-          gh run download "$GITHUB_RUN_ID" --name benchmark-record --dir "$RUNNER_TEMP/record"
-          gh auth setup-git
-          python3 kernelet/test/benchmark/trends/publish.py "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/record/run.json"
-      - name: Refresh the shared Pages site after its integration is merged
-        env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/kernelet-book-pages.yml?ref=$DEFAULT_BRANCH" \
-            --jq .content | base64 -d > "$RUNNER_TEMP/pages.yml"
-          if grep -q 'benchmark-history/site' "$RUNNER_TEMP/pages.yml"; then
-            gh workflow run kernelet-book-pages.yml --ref "$DEFAULT_BRANCH"
-          fi
+          info = json.loads(subprocess.check_output(["docker", "info", "--format", "{{json .}}"]))
+          for scheme, field in (("http", "HTTPProxy"), ("https", "HTTPSProxy")):
+              runner = os.getenv(scheme + "_proxy") or os.getenv(scheme.upper() + "_PROXY")
+              daemon = info.get(field)
+              for name, value in (("runner", runner), ("Docker daemon", daemon)):
+                  print(f"{name} {scheme.upper()} proxy configured: {bool(value)}; "
+                        f"matches 127.0.0.1:7890: {endpoint(value) == ('127.0.0.1', 7890)}")
+          bypass = {"no": info.get("NoProxy") or ""}
+          for host in ("auth.docker.io", "registry-1.docker.io"):
+              print(f"{host} matches a daemon NO_PROXY hostname rule: "
+                    f"{proxy_bypass_environment(host, bypass) or proxy_bypass_environment(host + ':443', bypass)}")
+          print("Docker registry mirrors configured:", bool(info.get("RegistryConfig", {}).get("Mirrors")))
+          proxy = os.getenv("https_proxy") or os.getenv("HTTPS_PROXY")
+          if proxy:
+              for url in ("https://api.github.com/", "https://registry-1.docker.io/v2/"):
+                  result = subprocess.run(["curl", "-s", "--max-time", "20", "--noproxy", "",
+                                           "--proxy", proxy, "-o", "/dev/null", "-w", "%{http_code}", url],
+                                          text=True, capture_output=True)
+                  print(f"Explicit proxy request to {urlsplit(url).hostname}: HTTP {result.stdout}, curl exit {result.returncode}")
