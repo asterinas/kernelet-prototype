@@ -1,127 +1,32 @@
-name: Kernelet benchmark trends
+name: Recover the completed benchmark checkpoint
 
-on:
-  schedule:
-    - cron: '17 2 * * *'
-  workflow_dispatch:
-  workflow_call:
-
-permissions:
-  contents: read
+on: workflow_dispatch
+permissions: {}
 
 jobs:
-  measure:
-    if: github.repository == 'asterinas/kernelet-prototype'
+  recover:
     runs-on: [self-hosted, linux, x64]
-    timeout-minutes: 355
-    env:
-      RUNSC_PLATFORM: kvm
+    timeout-minutes: 10
     steps:
-      # Let the container remove its own build outputs before checkout cleans the workspace.
-      - name: Clean the previous benchmark build
+      - name: Copy the finished run record from the benchmark workspace
         run: |
-          if [[ -d .git && -f kernelet/DOCKER_IMAGE && -d evidence ]]; then
+          set -euo pipefail
+          target="$RUNNER_TEMP/kernelet-recovery-$GITHUB_RUN_ID"
+          mkdir -p "$target"
+          if [[ -r evidence/run.json ]]; then
+            cp evidence/run.json "$target/run.json"
+          else
             base=$(git show HEAD:kernelet/DOCKER_IMAGE)
-            echo "Cleaning generated files in the benchmark checkout"
-            docker run --rm --network none --entrypoint git \
-              -v "$GITHUB_WORKSPACE:/checkout" "$base" \
-              -c safe.directory=/checkout -C /checkout clean -qffdx
+            docker run --rm --pull never --read-only --network none --entrypoint cat \
+              -v "$GITHUB_WORKSPACE/evidence:/evidence:ro" "$base" /evidence/run.json > "$target/run.json"
           fi
-
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-
-      - name: Freeze this revision's benchmark inventory
-        id: plan
-        run: /usr/bin/python3 kernelet/test/benchmark/trends/collect.py plan evidence/run.json
-
-      - name: Prepare the benchmark environment
-        id: image
-        run: |
-          test -c /dev/kvm
-          base="$(cat kernelet/DOCKER_IMAGE)"
-          docker pull --platform linux/amd64 "$base"
-          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$base")
-          echo "BENCH_IMAGE_ID=$digest" >> "$GITHUB_ENV"
-          docker build --build-arg "KERNELET_IMAGE=$digest" -t "kernelet-bench:$GITHUB_RUN_ID" kernelet/test/benchmark/trends
-
-      - name: Boot a gVisor sandbox using KVM
-        id: gvisor
-        continue-on-error: true
-        timeout-minutes: 3
-        run: |
-          mask=$(jq -r '.machine.core_cpus[:2] | join(",")' evidence/run.json)
-          docker run --rm --privileged --cgroupns=host --device /dev/kvm --cpuset-cpus "$mask" -e RUNSC_PLATFORM \
-            -v "$GITHUB_WORKSPACE:/root/asterinas" -w /root/asterinas "kernelet-bench:$GITHUB_RUN_ID" \
-            bash kernelet/test/benchmark/trends/run-gvisor.sh --probe 1 8192
-
-      - name: Measure each workload once per system
-        timeout-minutes: 300
-        env:
-          RUNSC_PROBE_OUTCOME: ${{ steps.gvisor.outcome }}
-        run: bash kernelet/test/benchmark/trends/measure-ci.sh
-
-      - name: Record an interruption
-        if: failure() && steps.plan.outcome == 'success'
-        run: |
-          python3 - <<'PYTHON'
-          import json
-          from pathlib import Path
-          path = Path("evidence/run.json")
-          if path.exists():
-              run = json.loads(path.read_text())
-              run["interruption"] = "Environment preparation or collection stopped. See the Actions log."
-              updated = path.with_suffix(".tmp")
-              updated.write_text(json.dumps(run))
-              updated.replace(path)
-          PYTHON
-
-      - name: Save the run record
-        if: always() && steps.plan.outcome == 'success'
+          jq -e '.id == "47254767987" and (.sha | startswith("1d9b3cedb")) and
+            .environment.runner == "kernelet-bench" and
+            .systems == ["kernelet","asterinas","linux","gvisor"] and
+            (.workloads | length) == 44 and all(.workloads[]; (.systems | length) == 4)' "$target/run.json"
+      - name: Save the verified checkpoint
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: benchmark-record
-          path: evidence/run.json
+          path: ${{ runner.temp }}/kernelet-recovery-${{ github.run_id }}/run.json
           if-no-files-found: error
-
-      - name: Save diagnostic logs
-        if: always() && steps.plan.outcome == 'success'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: benchmark-logs
-          path: evidence/logs/*/*/*/*.log
-          retention-days: 14
-          if-no-files-found: ignore
-
-      - name: Remove this run's benchmark image tag
-        if: always() && steps.image.outcome == 'success'
-        run: docker image rm "kernelet-bench:$GITHUB_RUN_ID"
-
-  publish:
-    needs: measure
-    if: ${{ !cancelled() && github.repository == 'asterinas/kernelet-prototype' }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Append the checkpoint to benchmark-data
-        run: |
-          gh run download "$GITHUB_RUN_ID" --name benchmark-record --dir "$RUNNER_TEMP/record"
-          gh auth setup-git
-          python3 kernelet/test/benchmark/trends/publish.py "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/record/run.json"
-      - name: Refresh the shared Pages site after its integration is merged
-        env:
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/kernelet-book-pages.yml?ref=$DEFAULT_BRANCH" \
-            --jq .content | base64 -d > "$RUNNER_TEMP/pages.yml"
-          if grep -q 'benchmark-history/site' "$RUNNER_TEMP/pages.yml"; then
-            gh workflow run kernelet-book-pages.yml --ref "$DEFAULT_BRANCH"
-          fi
