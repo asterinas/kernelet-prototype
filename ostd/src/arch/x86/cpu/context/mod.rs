@@ -67,9 +67,8 @@ impl Default for UserContext {
     fn default() -> Self {
         // RFLAGS bit 1 is reserved, and Linux always sets it to 1 on x86.
         // Set the interrupt flag to enable the reception of external interrupts in user mode.
-        // Set the ID flag to indicate that the CPU supports the CPUID instruction.
-        const USER_MODE_INITIAL_RFLAGS: usize =
-            (1 << 1) | (RFlags::INTERRUPT_FLAG.bits() | RFlags::ID.bits()) as usize;
+        // CPUID support is detected by the ability to toggle ID, not its initial value.
+        const USER_MODE_INITIAL_RFLAGS: usize = (1 << 1) | RFlags::INTERRUPT_FLAG.bits() as usize;
 
         Self {
             user_context: RawUserContext {
