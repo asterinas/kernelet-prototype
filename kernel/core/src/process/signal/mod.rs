@@ -236,6 +236,11 @@ impl Drop for RestoreSigMaskGuard<'_> {
 fn dequeue_pending_signal(ctx: &Context) -> Option<(DequeuedSignal, SigAction)> {
     let posix_thread = ctx.posix_thread;
 
+    // No dispositions are needed when neither queue contains a signal.
+    if posix_thread.sig_queues().is_empty() && ctx.process.sig_queues().is_empty() {
+        return None;
+    }
+
     let sig_dispositions = ctx.process.sig_dispositions().lock();
     let sig_dispositions = sig_dispositions.lock();
 
