@@ -20,7 +20,14 @@
 //! what is virtualized is the machine beneath them. See [`vcpu`].
 
 #![no_std]
-#![feature(allocator_ext, linkage, negative_impls, sync_unsafe_cell)]
+#![allow(incomplete_features)]
+#![feature(
+    allocator_ext,
+    linkage,
+    negative_impls,
+    sync_unsafe_cell,
+    specialization
+)]
 
 extern crate alloc;
 
@@ -136,6 +143,8 @@ pub(crate) unsafe extern "C" fn kernelet_entry(
 
     // SAFETY: only the bootstrap vCPU enters here, once, after the heap is ready.
     unsafe { constructors::invoke() };
+    #[cfg(any(feature = "cpu-local-test", feature = "cpu-local-bench"))]
+    cpu::local::run();
     __ostd_main()
 }
 
@@ -150,6 +159,8 @@ pub(crate) unsafe extern "C" fn vcpu_entry(id: u64) {
     // offsets, so this one's record can be found, and an upcall taken.
     task::preempt::cpu_local::set_irq_off(false);
     crate::early_println!("vOSTD: virtual CPU {} up", id);
+    #[cfg(any(feature = "cpu-local-test", feature = "cpu-local-bench"))]
+    cpu::local::run();
     boot::smp::run_ap_entry();
     task::scheduler::vcpu_idle_loop()
 }

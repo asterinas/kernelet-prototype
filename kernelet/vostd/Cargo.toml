@@ -17,6 +17,8 @@ path = "src/lib.rs"
 
 [features]
 require-stable-tsc = []
+cpu-local-test = []
+cpu-local-bench = []
 
 [dependencies]
 gimli = { version = "0.28", default-features = false, features = ["read-core"] }

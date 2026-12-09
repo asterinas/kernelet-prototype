@@ -125,6 +125,7 @@ void klet_carrier_put(struct klet_carrier *c)
 		return;
 	if (c->task)
 		put_task_struct(c->task);
+	klet_local_free(c);
 	kfree(c);
 	atomic_inc(&klet_totals.carriers_freed);
 	klet_inst_put(inst);
@@ -158,6 +159,20 @@ struct klet_carrier *klet_carrier_new(struct klet_inst *inst, int vcpu)
 	if (!c)
 		return NULL;
 
+	BUILD_BUG_ON(sizeof(*c->vrec) > KLET_CPU_LOCAL_OFFSET);
+	c->vrec = vzalloc(KLET_CPU_LOCAL_OFFSET + inst->kind->cpu_local_size);
+	if (!c->vrec) {
+		kfree(c);
+		return NULL;
+	}
+	if (klet_local_prepare(c, KLET_CPU_LOCAL_OFFSET +
+					  inst->kind->cpu_local_size)) {
+		vfree(c->vrec);
+		kfree(c);
+		return NULL;
+	}
+	c->vrec->self_ptr = (u64)(unsigned long)c->vrec;
+
 	c->hooks = klet_carrier_hooks;
 	c->inst = inst;
 	c->vcpu = vcpu;
@@ -167,9 +182,9 @@ struct klet_carrier *klet_carrier_new(struct klet_inst *inst, int vcpu)
 	init_waitqueue_head(&c->idle_wq);
 
 	/* The kernelet's own view of this virtual CPU. */
-	c->vrec.vcpu_id = vcpu;
-	c->vrec.nr_vcpus = inst->nr_vcpus;
-	atomic_set(&c->vrec.pending, 0);
+	c->vrec->vcpu_id = vcpu;
+	c->vrec->nr_vcpus = inst->nr_vcpus;
+	atomic_set(&c->vrec->pending, 0);
 	/*
 	 * Masked, as a processor comes out of reset with IF clear: vOSTD unmasks
 	 * once it can take a virtual interrupt, vCPU 0 right after kernelet_entry
@@ -180,9 +195,9 @@ struct klet_carrier *klet_carrier_new(struct klet_inst *inst, int vcpu)
 	 * reads the per-processor area at offset 0): seen once, with two
 	 * sandboxes booting at the same time.
 	 */
-	c->vrec.irq_off = 1;
+	c->vrec->irq_off = 1;
 	/* OSTD's preemption word starts at "no guards, no preemption wanted". */
-	c->vrec.preempt_info = 0x80000000u;
+	c->vrec->preempt_info = 0x80000000u;
 	c->state = KLET_NEW;
 
 	/*
@@ -199,6 +214,7 @@ struct klet_carrier *klet_carrier_new(struct klet_inst *inst, int vcpu)
 	if (inst->dying) {
 		spin_unlock(&inst->lock);
 		put_task_struct(c->task);
+		vfree(c->vrec);
 		kfree(c);
 		return NULL;
 	}
@@ -228,7 +244,7 @@ struct klet_carrier *klet_carrier_new(struct klet_inst *inst, int vcpu)
 	klet_coro_prepare(c);
 	/* Until the kernelet runs its first task, the stack an upcall may be
 	 * pushed onto is this vCPU's bootstrap stack. */
-	c->vrec.stack_limit = (u64)(unsigned long)c->stack;
+	c->vrec->stack_limit = (u64)(unsigned long)c->stack;
 	return c;
 }
 
@@ -721,6 +737,12 @@ void klet_coro_main(struct klet_carrier *c)
 {
 	struct klet_inst *inst = c->inst;
 
+	// Mapping happens after carrier creation. Copy relocated initial values
+	// once, while the counted carrier keeps the sandbox image alive.
+	memcpy((u8 *)c->vrec + KLET_CPU_LOCAL_OFFSET,
+	       inst->image_base + inst->kind->cpu_local_offset,
+	       inst->kind->cpu_local_size);
+
 	if (c->vcpu == 0)
 		inst->entry->kernelet_entry(&inst->boot, &klet_services);
 	else
@@ -950,7 +972,7 @@ static void klet_ctx_set_exception(struct klet_carrier *c)
  */
 void klet_virq_raise(struct klet_carrier *c, u32 bit)
 {
-	atomic_or(bit, &c->vrec.pending);
+	atomic_or(bit, &c->vrec->pending);
 	smp_mb();
 
 	/* The idle protocol's other half: set the bit, then look at the mark. */
@@ -1271,9 +1293,9 @@ static bool klet_on_syscall(struct pt_regs *regs)
 		 * without passing the resume hook, so it adopts too. Without this the
 		 * tenant would resume in the previous address space.
 		 */
-		if (klet_space_adopt(c, READ_ONCE(c->vrec.space))) {
+		if (klet_space_adopt(c, READ_ONCE(c->vrec->space))) {
 			pr_err("kernelet: pid %d cannot adopt the address space %#llx\n",
-			       current->pid, c->vrec.space);
+			       current->pid, c->vrec->space);
 			klet_stop_instance(c->inst, 1);
 			klet_carrier_die(c);
 			return true;
@@ -1367,7 +1389,7 @@ static void klet_on_resume(struct pt_regs *regs)
 		 * kernelet handle it with the privilege level saved before taking
 		 * the register snapshot.
 		 */
-		if (atomic_read(&c->vrec.pending)) {
+		if (atomic_read(&c->vrec->pending)) {
 			bool from_user = c->user_live;
 
 			/*
@@ -1402,9 +1424,9 @@ static void klet_on_resume(struct pt_regs *regs)
 		 * user_run: the kernelet wants this carrier in user mode, in the
 		 * address space its vCPU has activated.
 		 */
-		if (klet_space_adopt(c, READ_ONCE(c->vrec.space))) {
+		if (klet_space_adopt(c, READ_ONCE(c->vrec->space))) {
 			pr_err("kernelet: pid %d cannot adopt the address space %#llx\n",
-			       current->pid, c->vrec.space);
+			       current->pid, c->vrec->space);
 			klet_stop_instance(c->inst, 1);
 			klet_carrier_die(c);
 			return;
@@ -1721,7 +1743,7 @@ static void klet_do_vcpu_kick(struct klet_inst *inst, u64 id)
 		return;
 
 	/* Already asked: nothing to do, and no interrupt to send. */
-	if (atomic_fetch_or(KLET_VIRQ_KICK, &target->vrec.pending) &
+	if (atomic_fetch_or(KLET_VIRQ_KICK, &target->vrec->pending) &
 	    KLET_VIRQ_KICK) {
 		klet_carrier_put(target);
 		return;
@@ -1774,7 +1796,7 @@ static void klet_do_vcpu_idle(struct klet_carrier *c, u64 deadline_ns)
 	WRITE_ONCE(c->idle, true);
 	smp_mb();
 
-	if (!atomic_read(&c->vrec.pending) && !inst->stopped && !inst->dying &&
+	if (!atomic_read(&c->vrec->pending) && !inst->stopped && !inst->dying &&
 	    !fatal_signal_pending(current))
 		schedule_hrtimeout(&timeout, HRTIMER_MODE_REL);
 
@@ -1785,7 +1807,7 @@ static void klet_do_vcpu_idle(struct klet_carrier *c, u64 deadline_ns)
 	 * However the sleep ended, the kernelet's tick callbacks are owed a run: time
 	 * has passed and its scheduler accounts by the clock, not by counting ticks.
 	 */
-	atomic_or(KLET_VIRQ_TICK, &c->vrec.pending);
+	atomic_or(KLET_VIRQ_TICK, &c->vrec->pending);
 }
 
 /*
@@ -2397,7 +2419,7 @@ static u64 klet_svc_user_run(struct klet_user_ctx *ctx)
 	c->ctx = ctx;
 	WRITE_ONCE(c->state, KLET_USER);
 	smp_mb();
-	if (atomic_read(&c->vrec.pending)) {
+	if (atomic_read(&c->vrec->pending)) {
 		WRITE_ONCE(c->state, KLET_RUNNING);
 		return KLET_RUN_KERNEL_EVENT;
 	}

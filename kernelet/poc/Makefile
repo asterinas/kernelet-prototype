@@ -865,7 +865,7 @@ check-probe-seccomp:
 	exit $$rc
 
 # uapi-check's checks, every one of which must pass (poc/tests/hello/uapi-check.c).
-UAPI_CHECKS := 129
+UAPI_CHECKS := 134
 # The probe ended by KLET_KILL: the sandbox is marked dying first, so the
 # watch timer stops and leaves the carrier spinning in kernelet code to the
 # eviction sweep, which the kill arms because no root carrier is left to.

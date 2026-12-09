@@ -30,6 +30,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -72,6 +73,13 @@ static void refused(int ret, int err, const char *what)
 	ok(ret < 0 && errno == err, what, how);
 }
 
+// Mirrors the image entry prefix whose bound relocations the loader validates.
+struct image_entry_prefix {
+	uint64_t abi, entry, vcpu_entry, virq_entry;
+	uint32_t max_vcpus, requirements;
+	uint64_t local_start, local_end;
+};
+
 // Registers corrupted copies of a valid PIE without executing them.
 //
 // Each mutation changes one format requirement. A successful registration is
@@ -98,6 +106,11 @@ static void malformed_images(int sys_fd, const char *path)
 		CLEARED_PIE,
 		ABI_RELOCATION,
 		WRITABLE_RELOCATIONS,
+		LOCAL_MISSING,
+		LOCAL_UNALIGNED,
+		LOCAL_REVERSED,
+		LOCAL_READ_ONLY,
+		LOCAL_TOO_LARGE,
 		NR_MUTATIONS
 	};
 	static const char *names[NR_MUTATIONS] = {
@@ -120,6 +133,11 @@ static void malformed_images(int sys_fd, const char *path)
 		"cleared PIE flag",
 		"relocation over entry ABI version",
 		"writable relocation table",
+		"missing CPU-local bound relocation",
+		"unaligned CPU-local template",
+		"reversed CPU-local bounds",
+		"read-only CPU-local template",
+		"oversized CPU-local template",
 	};
 	struct stat st;
 	unsigned char *original, *copy;
@@ -128,7 +146,8 @@ static void malformed_images(int sys_fd, const char *path)
 	size_t length, extra_phoff, copy_capacity, dyn_off = 0, rela_off = 0,
 						   rx = 0, second_load = 0;
 	size_t null_dynamic = 0, image_end = 0, flags_dynamic = 0,
-	       rela_segment = 0;
+	       rela_segment = 0, rela_bytes = 0, local_start = 0, local_end = 0,
+	       writable = 0;
 	int image_fd = open(path, O_RDONLY | O_CLOEXEC), i;
 
 	if (image_fd < 0 || fstat(image_fd, &st) ||
@@ -153,6 +172,8 @@ static void malformed_images(int sys_fd, const char *path)
 		if (ph[i].p_type == PT_DYNAMIC)
 			dyn_off = ph[i].p_offset;
 		if (ph[i].p_type == PT_LOAD) {
+			if (ph[i].p_flags & PF_W)
+				writable = i;
 			if (ph[i].p_flags & PF_X)
 				rx = i;
 			else if (!second_load)
@@ -178,6 +199,8 @@ static void malformed_images(int sys_fd, const char *path)
 					rela_segment = i;
 				}
 		}
+		if (dyn->d_tag == DT_RELASZ)
+			rela_bytes = dyn->d_un.d_val;
 		if (dyn->d_tag == DT_FLAGS_1)
 			flags_dynamic = at;
 		if (dyn->d_tag == DT_NULL) {
@@ -188,6 +211,24 @@ static void malformed_images(int sys_fd, const char *path)
 	if (!null_dynamic || !flags_dynamic || !rela_off ||
 	    rela_off > length - sizeof(Elf64_Rela) ||
 	    ph[rela_segment].p_flags != PF_R)
+		exit(1);
+
+	if (!rela_bytes || rela_bytes > length - rela_off)
+		exit(1);
+	for (size_t at = rela_off; at < rela_off + rela_bytes;
+	     at += sizeof(Elf64_Rela)) {
+		Elf64_Rela *r = (Elf64_Rela *)(original + at);
+
+		if (r->r_offset ==
+		    eh->e_entry +
+			    offsetof(struct image_entry_prefix, local_start))
+			local_start = at;
+		if (r->r_offset ==
+		    eh->e_entry +
+			    offsetof(struct image_entry_prefix, local_end))
+			local_end = at;
+	}
+	if (!local_start || !local_end || !writable)
 		exit(1);
 
 	for (i = 0; i < NR_MUTATIONS; i++) {
@@ -271,6 +312,32 @@ static void malformed_images(int sys_fd, const char *path)
 			break;
 		case WRITABLE_RELOCATIONS:
 			segments[rela_segment].p_flags |= PF_W;
+			break;
+		case LOCAL_MISSING:
+			// Move the start relocation to unused BSS without corrupting its addend.
+			((Elf64_Rela *)(copy + local_start))->r_offset =
+				(image_end - sizeof(uint64_t)) & ~7ULL;
+			break;
+		case LOCAL_UNALIGNED:
+			((Elf64_Rela *)(copy + local_start))->r_addend++;
+			break;
+		case LOCAL_REVERSED:
+			((Elf64_Rela *)(copy + local_end))->r_addend =
+				((Elf64_Rela *)(copy + local_start))->r_addend -
+				1;
+			break;
+		case LOCAL_READ_ONLY:
+			((Elf64_Rela *)(copy + local_start))->r_addend =
+				segments[rela_segment].p_vaddr;
+			((Elf64_Rela *)(copy + local_end))->r_addend =
+				segments[rela_segment].p_vaddr;
+			break;
+		case LOCAL_TOO_LARGE:
+			// Keep the oversized range mapped so rejection tests the template limit.
+			((Elf64_Rela *)(copy + local_end))->r_addend =
+				((Elf64_Rela *)(copy + local_start))->r_addend +
+				(1UL << 20) + 1;
+			segments[writable].p_memsz += (1UL << 20) + 4096;
 			break;
 		}
 		reg.image_fd = memfd_create("bad-pie", MFD_CLOEXEC);

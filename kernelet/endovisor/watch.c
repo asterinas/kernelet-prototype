@@ -126,14 +126,14 @@ bool klet_virq_redirect(struct klet_carrier *c, struct pt_regs *regs)
 	 * is on, which vOSTD publishes. Leave Linux its own reserve on that stack —
 	 * a hard interrupt can land there too — plus room for the upcall itself.
 	 */
-	limit = READ_ONCE(c->vrec.stack_limit);
+	limit = READ_ONCE(c->vrec->stack_limit);
 	if (!limit || regs->sp < limit ||
 	    regs->sp - limit < KLET_UPCALL_HEADROOM)
 		return false;
 
-	WRITE_ONCE(c->vrec.virq_ip, regs->ip);
+	WRITE_ONCE(c->vrec->virq_ip, regs->ip);
 	/* Order: mask first, then divert, so the stub always sees it masked. */
-	WRITE_ONCE(c->vrec.irq_off, 1);
+	WRITE_ONCE(c->vrec->irq_off, 1);
 	regs->ip = (unsigned long)c->inst->entry->virq_entry;
 	atomic_inc(&c->inst->n.virqs);
 	return true;
@@ -215,9 +215,9 @@ static enum hrtimer_restart klet_watch_fn(struct hrtimer *timer)
 	if (tick) {
 		/* The bit wakes the guest; the counters retain coalesced samples. */
 		if (regs && user_mode(regs) && READ_ONCE(c->user_live))
-			atomic64_inc(&c->vrec.user_ticks);
+			atomic64_inc(&c->vrec->user_ticks);
 		else
-			atomic64_inc(&c->vrec.kernel_ticks);
+			atomic64_inc(&c->vrec->kernel_ticks);
 		klet_virq_raise(c, KLET_VIRQ_TICK);
 	}
 

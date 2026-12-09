@@ -80,33 +80,45 @@ struct klet_vcpu_rec {
 	u64 stolen_ns;          /* how long Linux kept this vCPU off a processor */
 	atomic64_t kernel_ticks; /* watch samples in kernel mode awaiting delivery */
 	atomic64_t user_ticks;   /* watch samples in guest userspace awaiting delivery */
+	u64 self_ptr;          // Stable backing address, never a GS alias.
 };
 ```
 
-The record's place is what makes it fast to find: it is embedded in the endovisor's per-carrier structure, directly after the table of hooks that `task_struct` points at.
+The record has stable, page-aligned backing owned by the carrier. Copyable CPU-local statics follow it at offset 4096. Their initial values come from the image's relocated `.cpu_local` template; every carrier gets a separate copy before its first guest entry.
 
 <div class="background">
 
-**Linux: per-processor data and `%gs`.** Linux keeps a block of per-processor variables, and on x86-64 the segment register `%gs` points at the current processor's block, so that reading one of them is a single `mov` with a `%gs:` prefix, whichever processor the code is on. Two of those variables matter here: the pointer to the **current task**, and the **preemption count**, the nesting depth of `preempt_disable()`, which Linux raises around code that must not be preempted. The block's layout is Linux's own, so a module learns the offsets at run time.
+**Linux: per-processor data and `%gs`.** On x86-64, Linux uses the kernel `%gs` base to address the current host processor's private data. A `%gs:` memory operand adds that base to its offset in one instruction. A virtual CPU may migrate between host processors, so it needs its backing mapped into the currently running processor's block before it resumes.
 
 </div>
 
-When a sandbox starts, the endovisor publishes the offsets that lead from `%gs` to the record. It computes the `%gs`-relative offset of the current-task pointer, checks it by reading the pointer back and comparing it with `current`, and publishes it in the boot arguments together with the offset of the hooks pointer inside `task_struct`, the offset of the record from the hooks, and the offset of Linux's preemption count. vOSTD then finds its record with two dependent loads and no call:
+The Linux patch reserves a page-aligned window after the existing canary in `fixed_percpu_data`. It forces page-backed per-CPU allocation so remapping this window never changes the direct map. The endovisor prepares each carrier's PTE values before execution. Its scheduling notifier installs them on arrival and restores the original mappings on departure, with local interrupts disabled and all local TLB contexts invalidated. Initial attachment and final detachment perform the same mapping transitions. Guest preemption guards are not required to keep the host carrier on a processor: the next host processor installs the same backing before resuming it.
+
+A scalar access uses the window directly. This includes the preemption word, so acquiring the first guest guard does not need to retain a pointer across a possible guest task switch. When code needs an ordinary pointer, the header's self pointer supplies the stable allocation instead of the host CPU's alias:
 
 *Simplified from `vostd/src/vcpu.rs`: `vrec`.*
 
 ```rust
 pub(crate) fn vrec() -> &'static VcpuRec {
-    let task: usize;
-    unsafe { asm!("mov {t}, gs:[{o}]", t = out(reg) task, o = in(reg) GS_CURRENT_TASK) };
-    let hooks = unsafe { core::ptr::read((task + TASK_HOOKS_OFF) as *const usize) };
-    unsafe { &*((hooks + HOOKS_VREC_OFF) as *const VcpuRec) }
+    let ptr: usize;
+    // SAFETY: the host has installed the current carrier's GS mapping.
+    unsafe {
+        asm!(
+            "mov {ptr}, gs:[4096 + {offset}]",
+            ptr = out(reg) ptr,
+            offset = const core::mem::offset_of!(VcpuRec, self_ptr),
+            options(nostack, readonly, preserves_flags),
+        );
+        &*(ptr as *const VcpuRec)
+    }
 }
 ```
 
-The two loads are right even if the carrier moves between them: whichever processor the carrier is on, `%gs` names that processor's block, the block's current task is this carrier, and this carrier's hooks lead to this virtual CPU's record.
+`cpu_local_cell!` uses the template for copyable statics. Integer loads, stores, and wrapping arithmetic use single instructions; arbitrary `Copy` values briefly mask virtual interrupts around the complete access. Constructible `CpuLocalCell` values and borrowed `CpuLocal` values retain array-backed storage. Borrowing a non-`Sync` slot requires an IRQ guard, because a preemption guard pins the guest task but does not exclude handlers.
 
-Everything OSTD keeps per CPU, such as the scheduler's run-queue locks and the timer callbacks, is in vOSTD an array with one slot per virtual CPU, indexed by the `vcpu_id` in the record. The one per-CPU word that must be updated with single instructions, OSTD's preemption word (a guard count and a *need-preempt* bit meaning "switch tasks at the next chance"), lives in the record itself, for a reason the next chapter gives.
+Spin locks retain their existing boundary accounting. Updating the held-lock count reuses the lock's guard and retries a local compare-and-exchange if an interrupt changed the count. The guard pins the backing to a guest vCPU; it does not make a separate load and store indivisible. The count therefore retains checked overflow and saturating decrement behavior without acquiring another guard.
+
+The GS window trades mapping and TLB work on host carrier switches for direct guest accesses. It adds no FS changes on guest syscall entry or return. An FS prototype improved CPU-local access but increased a minimal syscall's latency by about 30% in the same-round comparison; this is why the implementation uses GS. The CPU-local benchmark directory, `test/benchmark/cpu-local/`, describes the workload and validation. A global TLB invalidation precedes final backing release, including any translations a privileged remote reader could have cached. The current implementation rejects `CONFIG_DEBUG_KMEMLEAK` and `CONFIG_PROC_KCORE`, whose remote scans do not participate in the window protocol.
 
 ## Starting, idling, kicking
 
@@ -191,6 +203,6 @@ The instruction never touches the kernelet's buffer directly. `xrstor` reads a h
 
 <div class="recap">
 
-**Recap.** Linux schedules a sandbox's virtual CPUs, each carried by one Linux task; on each, the kernelet's own scheduler, injected by the kernel proper, picks which kernelet task runs. Tasks, stacks and the context switch are OSTD's own code; only the stack memory comes from the endovisor. Each virtual CPU has a record that vOSTD finds through Linux's per-processor current-task pointer in two loads. A virtual CPU is started with `vcpu_boot`, sleeps in Linux with `vcpu_idle` under a lost-wake-up-proof protocol, and is prodded with `vcpu_kick`.
+**Recap.** Linux schedules a sandbox's virtual CPUs, each carried by one Linux task; on each, the kernelet's own scheduler, injected by the kernel proper, picks which kernelet task runs. Tasks, stacks and the context switch are OSTD's own code; only the stack memory comes from the endovisor. Each virtual CPU has stable record backing whose address vOSTD obtains through the GS window's self pointer. A virtual CPU is started with `vcpu_boot`, sleeps in Linux with `vcpu_idle` under a lost-wake-up-proof protocol, and is prodded with `vcpu_kick`.
 
 </div>

@@ -492,8 +492,8 @@ static void klet_space_teardown(struct klet_inst *inst, struct klet_space *sp)
 	for (i = 0; i < inst->nr_vcpus; i++) {
 		struct klet_carrier *v = inst->vcpus[i];
 
-		if (v && READ_ONCE(v->vrec.space) == sp->id)
-			WRITE_ONCE(v->vrec.space, 0);
+		if (v && READ_ONCE(v->vrec->space) == sp->id)
+			WRITE_ONCE(v->vrec->space, 0);
 	}
 	spin_unlock(&inst->lock);
 
@@ -544,7 +544,7 @@ s64 klet_do_vm_activate(struct klet_carrier *c, u64 id)
 			return -KLET_INVALID;
 		klet_space_put(sp);
 	}
-	WRITE_ONCE(c->vrec.space, id);
+	WRITE_ONCE(c->vrec->space, id);
 	return 0;
 }
 
@@ -907,7 +907,7 @@ s64 klet_do_vm_wait(struct klet_carrier *c, u64 id, u32 stripe, u64 expected)
 	struct klet_space *sp;
 	unsigned long flags;
 
-	if (READ_ONCE(c->vrec.irq_off))
+	if (READ_ONCE(c->vrec->irq_off))
 		return -KLET_STATE; /* the sleeping contract */
 	if (stripe >= KLET_SPACE_LOCK_WORDS)
 		return -KLET_INVALID;

@@ -55,22 +55,22 @@ const GUARD_COUNT_MASK: u32 = (1 << 31) - 1;
 pub(crate) const PREEMPT_INFO_INIT: u32 = NEED_PREEMPT_MASK;
 
 #[inline(always)]
-fn word() -> *mut u32 {
-    vcpu::vrec().preempt_info.get()
-}
-
-#[inline(always)]
-fn irq_word() -> *mut u32 {
-    vcpu::vrec().irq_off.get()
-}
-
-#[inline(always)]
 fn load() -> u32 {
     if !vcpu::is_up() {
         return PREEMPT_INFO_INIT;
     }
-    // SAFETY: the word belongs to this vCPU's record.
-    unsafe { core::ptr::read_volatile(word()) }
+    let value: u32;
+    // SAFETY: The GS window selects the initialized record at the point of this read.
+    unsafe {
+        asm!(
+            "mov {value:e}, gs:[{offset} + {window}]",
+            value = out(reg) value,
+            offset = const core::mem::offset_of!(crate::abi::VcpuRec, preempt_info),
+            window = const crate::abi::CPU_LOCAL_GS_OFFSET,
+            options(nostack, readonly, preserves_flags),
+        );
+    }
+    value
 }
 
 macro_rules! one_instruction_rmw {
@@ -83,9 +83,10 @@ macro_rules! one_instruction_rmw {
             // SAFETY: one aligned read-modify-write of this vCPU's own word.
             unsafe {
                 asm!(
-                    concat!($op, " dword ptr [{p}], {v:e}"),
-                    p = in(reg) word(),
+                    concat!($op, " dword ptr gs:[{offset} + {window}], {v:e}"),
+                    offset = const core::mem::offset_of!(crate::abi::VcpuRec, preempt_info),
                     v = in(reg) value,
+                    window = const crate::abi::CPU_LOCAL_GS_OFFSET,
                     options(nostack),
                 );
             }
@@ -104,8 +105,18 @@ pub(crate) fn irq_is_off() -> bool {
     if !vcpu::is_up() {
         return false;
     }
-    // SAFETY: the field belongs to this vCPU's record.
-    unsafe { core::ptr::read_volatile(irq_word()) != 0 }
+    let value: u32;
+    // SAFETY: The GS window selects this carrier's initialized record.
+    unsafe {
+        asm!(
+            "mov {value:e}, gs:[{offset} + {window}]",
+            value = out(reg) value,
+            offset = const core::mem::offset_of!(crate::abi::VcpuRec, irq_off),
+            window = const crate::abi::CPU_LOCAL_GS_OFFSET,
+            options(nostack, readonly, preserves_flags),
+        );
+    }
+    value != 0
 }
 
 /// Sets or clears the virtual interrupt flag. A plain aligned store: the only
@@ -115,8 +126,17 @@ pub(crate) fn set_irq_off(off: bool) {
     if !vcpu::is_up() {
         return;
     }
-    // SAFETY: as above.
-    unsafe { core::ptr::write_volatile(irq_word(), if off { 1 } else { 0 }) }
+    // SAFETY: the owner stores this flag, and the host only sets it while
+    // redirecting the same carrier. The memory clobber orders protected work.
+    unsafe {
+        asm!(
+            "mov dword ptr gs:[{offset} + {window}], {value:e}",
+            offset = const core::mem::offset_of!(crate::abi::VcpuRec, irq_off),
+            value = in(reg) u32::from(off),
+            window = const crate::abi::CPU_LOCAL_GS_OFFSET,
+            options(nostack, preserves_flags),
+        );
+    }
 }
 
 /// The kernelet is in a critical section: it holds a guard, or its interrupts
@@ -157,17 +177,9 @@ pub(crate) fn inc_guard_count() {
     }
 }
 
-/// Pending IRQ delivery at the end of a pin. Slot lookup also serves the
-/// dispatcher, so releasing an internal lookup pin must not re-enter it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum IrqDelivery {
-    Deliver,
-    Defer,
-}
-
 /// Drops a preemption guard.
 #[inline(always)]
-pub(crate) fn dec_guard_count(delivery: IrqDelivery) {
+pub(crate) fn dec_guard_count() {
     debug_assert!(get_guard_count() > 0);
     let leaving = get_guard_count() == 1 && !irq_is_off();
 
@@ -181,7 +193,7 @@ pub(crate) fn dec_guard_count(delivery: IrqDelivery) {
     if host_wants_cpu {
         vcpu::host_yield();
     }
-    if leaving && delivery == IrqDelivery::Deliver {
+    if leaving {
         vcpu::deliver_if_pending();
     }
 }
