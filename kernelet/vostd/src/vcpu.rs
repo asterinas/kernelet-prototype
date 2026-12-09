@@ -9,7 +9,7 @@
 //!
 //! # Finding the record without a service call
 //!
-//! Experimental ABI 65549 maps stable carrier backing at a fixed offset in Linux
+//! Experimental ABI 65558 maps stable carrier backing at a fixed offset in Linux
 //! GS. Fixed fields use direct GS-relative operations; pointer users load the
 //! original backing's self pointer, never an alias address. Linux sched-in
 //! establishes the mapping before guest execution resumes, including migration.
@@ -58,7 +58,7 @@ pub(crate) fn is_up() -> bool {
 #[inline(always)]
 pub(crate) fn vrec() -> &'static VcpuRec {
     let ptr: usize;
-    // SAFETY: ABI 65549 maps the GS alias before guest execution on each host CPU.
+    // SAFETY: ABI 65558 maps the GS alias before guest execution on each host CPU.
     // The carrier owns its record until no guest code can resume.
     unsafe {
         asm!(
@@ -101,12 +101,12 @@ pub(crate) unsafe fn local_read_u32<const OFFSET: usize>() -> u32 {
 #[inline(always)]
 pub(crate) unsafe fn local_read_u64<const OFFSET: usize>() -> u64 {
     let value: u64;
-    // SAFETY: the caller identifies a valid field; ABI 65549 maps the GS alias before guest execution.
+    // SAFETY: the caller identifies a valid field; ABI 65558 maps the GS alias before guest execution.
     unsafe {
         asm!(
             "mov {value}, gs:[{offset} + {gs_window}]",
             value = out(reg) value,
-            offset = in(reg) OFFSET,
+            offset = const OFFSET,
             gs_window = const crate::abi::LOCAL_GS_OFFSET,
             options(nostack, readonly, preserves_flags),
         );
@@ -127,7 +127,7 @@ pub(crate) unsafe fn local_write_u64<const OFFSET: usize>(value: u64) {
         asm!(
             "mov gs:[{offset} + {gs_window}], {value}",
             value = in(reg) value,
-            offset = in(reg) OFFSET,
+            offset = const OFFSET,
             gs_window = const crate::abi::LOCAL_GS_OFFSET,
             options(nostack, preserves_flags),
         );
@@ -157,7 +157,7 @@ pub(crate) fn current_id() -> u32 {
         asm!(
             "mov {id:e}, gs:[{offset} + {gs_window}]",
             id = out(reg) id,
-            offset = in(reg) core::mem::offset_of!(VcpuRec, vcpu_id),
+            offset = const core::mem::offset_of!(VcpuRec, vcpu_id),
             gs_window = const crate::abi::LOCAL_GS_OFFSET,
             options(nostack, readonly, preserves_flags),
         );

@@ -19,8 +19,8 @@
  * VM_IO | VM_PFNMAP area, fall back to it).
  *
  * A carrier runs the threads of more than one tenant process, so the address
- * space it is in is not its own: on its way to user mode it adopts the one its
- * virtual CPU has activated (klet_space_adopt), with the patch's
+ * space it is in is not its own: vm_activate immediately adopts the one its
+ * virtual CPU activates (klet_space_adopt), with the patch's
  * kernelet_switch_mm(), and when it dies it goes back to its own empty one
  * (klet_leave_space).
  */
@@ -546,17 +546,11 @@ s64 klet_do_vm_destroy(struct klet_carrier *c, u64 id)
  * handler, with interrupts off. */
 s64 klet_do_vm_activate(struct klet_carrier *c, u64 id)
 {
-	struct klet_space *sp = NULL;
-
-	if (id != 0) {
-		sp = klet_space_get(c->inst, id);
-		if (!sp)
-			return -KLET_INVALID;
-	}
-	// Teardown must wait until this publication before clearing the record.
+	// Adopt on the Linux service stack, within the guest activation transaction.
+	// An old mm's last-user teardown must not block the guest's IRQ guard.
+	if (klet_space_adopt(c, id))
+		return -KLET_INVALID;
 	WRITE_ONCE(c->vrec->space, id);
-	if (sp)
-		klet_space_put(sp);
 	return 0;
 }
 
@@ -666,14 +660,14 @@ int klet_space_adopt(struct klet_carrier *c, u64 id)
 		c->cur_mm = sp->mm;
 		atomic_inc(&c->inst->n.mm_switches);
 		if (old && old != sp->mm)
-			mmput(old);
+			mmput_async(old);
 		/*
 		 * The carrier's blank mm is dropped at its first adoption: it is
 		 * owned by the carrier, and nothing may outlive its owner.
 		 */
 		old = xchg(&c->blank_mm, NULL);
 		if (old)
-			mmput(old);
+			mmput_async(old);
 	}
 	klet_space_put(sp);
 	return 0;

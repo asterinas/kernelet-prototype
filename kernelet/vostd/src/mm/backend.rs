@@ -141,8 +141,8 @@ impl Backend {
         assert!(r == 0, "vm_flush failed with {}", r);
     }
 
-    /// Makes this the space the current virtual CPU's carrier adopts on its
-    /// way to user mode. Never sleeps.
+    /// Immediately installs this space on the current virtual CPU's carrier.
+    /// Last-user teardown of the previous space is deferred; never sleeps.
     pub(crate) fn activate(&self) {
         // SAFETY: records the vCPU's current space.
         let r = unsafe { (svc().vm_activate)(self.id) };

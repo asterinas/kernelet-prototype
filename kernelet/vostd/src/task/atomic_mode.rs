@@ -51,6 +51,7 @@ pub(crate) fn assert_switch_entry() {
 
 /// User entry may carry only its own IRQ guard, never a caller's atomic guard.
 #[track_caller]
+#[inline(always)]
 pub(crate) fn assert_user_entry() {
     assert!(
         can_enter_user(),

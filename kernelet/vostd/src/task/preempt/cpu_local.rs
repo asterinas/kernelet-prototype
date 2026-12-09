@@ -28,7 +28,7 @@ fn load() -> u32 {
         asm!(
             "mov {value:e}, gs:[{offset} + {gs_window}]",
             value = out(reg) value,
-            offset = in(reg) core::mem::offset_of!(crate::abi::VcpuRec, preempt_info),
+            offset = const core::mem::offset_of!(crate::abi::VcpuRec, preempt_info),
             gs_window = const crate::abi::LOCAL_GS_OFFSET,
             options(nostack, readonly, preserves_flags),
         );
@@ -44,7 +44,7 @@ macro_rules! one_instruction_rmw {
             unsafe {
                 asm!(
                     concat!($op, " dword ptr gs:[{offset} + {gs_window}], {v:e}"),
-                    offset = in(reg) core::mem::offset_of!(crate::abi::VcpuRec, preempt_info),
+                    offset = const core::mem::offset_of!(crate::abi::VcpuRec, preempt_info),
                     gs_window = const crate::abi::LOCAL_GS_OFFSET,
                     v = in(reg) value,
                     options(nostack),
@@ -129,7 +129,7 @@ fn increment_guard_count<const PANIC_ON_OVERFLOW: bool>() -> bool {
         asm!(
             "add dword ptr gs:[{offset} + {gs_window}], 2",
             "js {overflow}",
-            offset = in(reg) core::mem::offset_of!(crate::abi::VcpuRec, preempt_info),
+            offset = const core::mem::offset_of!(crate::abi::VcpuRec, preempt_info),
             gs_window = const crate::abi::LOCAL_GS_OFFSET,
             overflow = label {
                 return guard_count_overflow::<PANIC_ON_OVERFLOW>();
@@ -221,7 +221,7 @@ unsafe fn set_test_depth(value: u32) {
     unsafe {
         asm!(
             "mov dword ptr gs:[{offset} + {gs_window}], {value:e}",
-            offset = in(reg) core::mem::offset_of!(crate::abi::VcpuRec, preempt_info),
+            offset = const core::mem::offset_of!(crate::abi::VcpuRec, preempt_info),
             gs_window = const crate::abi::LOCAL_GS_OFFSET,
             value = in(reg) value,
             options(nostack, preserves_flags),

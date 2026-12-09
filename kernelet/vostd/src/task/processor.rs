@@ -83,6 +83,7 @@ pub(super) fn switch_to_task(next_task: Arc<Task>, irq_guard: DisabledLocalIrqGu
 }
 
 fn before_switching_to(next_task: &Task, irq_guard: &DisabledLocalIrqGuard) {
+    crate::arch::cpu::context::release_current_frame(irq_guard);
     if let Some(handler) = super::PRE_SCHEDULE_HANDLER.get() {
         handler(irq_guard);
     }
@@ -135,6 +136,8 @@ pub(super) unsafe fn after_switching_to() {
         handler(&irq_guard);
     }
 
+    crate::arch::cpu::context::bind_current_frame(&irq_guard);
+    crate::user::publish_current_loop(&irq_guard);
     drop(irq_guard);
     drop(prev);
 }

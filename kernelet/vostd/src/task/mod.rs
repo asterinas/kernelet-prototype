@@ -20,7 +20,7 @@ use core::{
     cell::{Cell, SyncUnsafeCell},
     ops::Deref,
     ptr::NonNull,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use kernel_stack::KernelStack;
@@ -55,6 +55,9 @@ pub struct Task {
     data: Box<dyn Any + Send + Sync>,
     local_data: ForceSync<Box<dyn Any + Send>>,
 
+    // The current UserContext clears this registration before its pinned cell is freed.
+    pub(crate) user_context: AtomicUsize,
+    pub(crate) user_loop: AtomicUsize,
     ctx: SyncUnsafeCell<TaskContext>,
     kstack: KernelStack,
     /// Owns suspended asynchronous frames, including across vCPU migration.
@@ -224,6 +227,8 @@ impl TaskOptions {
             ctx: SyncUnsafeCell::new(ctx),
             kstack,
             irq_stack,
+            user_context: AtomicUsize::new(0),
+            user_loop: AtomicUsize::new(0),
             switched_to_cpu: AtomicBool::new(false),
             started: AtomicBool::new(false),
             schedule_info: TaskScheduleInfo {

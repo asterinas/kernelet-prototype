@@ -2,7 +2,10 @@
 
 //! Supplementary user registers shared with the current task's scheduling hooks.
 
-use core::marker::PhantomData;
+use core::{
+    marker::PhantomData,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 #[cfg(target_arch = "x86_64")]
 use ostd::arch::cpu::context::{FsBase, GsBase};
@@ -22,6 +25,10 @@ use super::cpu_sync::{CpuSync, UserReg};
 /// caller keeps its outer IRQ guard until actual entry into userspace.
 pub(crate) struct SuppUserContext {
     state: SpinLock<RegisterCaches, LocalIrqDisabled>,
+    // Published under state after every cache is OnCpu. Before scheduling or
+    // accessing a cache, invalidate it under that same lock. A user-entry
+    // caller holds its outer IRQ guard, excluding a local scheduling hook.
+    ready_for_user: AtomicBool,
 }
 
 struct RegisterCaches {
@@ -43,6 +50,7 @@ impl SuppUserContext {
                 #[cfg(target_arch = "x86_64")]
                 gs_base: CpuSync::new(GsBase::default()),
             }),
+            ready_for_user: AtomicBool::new(false),
         }
     }
 
@@ -98,6 +106,7 @@ impl SuppUserContext {
     /// Saves the current task's CPU values before a context switch.
     pub(crate) fn before_schedule(&self, guard: &DisabledLocalIrqGuard) {
         let mut state = self.state.lock();
+        self.ready_for_user.store(false, Ordering::Release);
         state.fpu.before_schedule(guard);
         #[cfg(target_arch = "x86_64")]
         {
@@ -111,6 +120,14 @@ impl SuppUserContext {
     /// The caller must retain `guard` until actual user entry, even after this
     /// method releases its internal lock.
     pub(crate) fn before_user_exec(&self, guard: &DisabledLocalIrqGuard) {
+        if self.ready_for_user.load(Ordering::Acquire) {
+            return;
+        }
+        self.before_user_exec_slow(guard);
+    }
+
+    #[inline(never)]
+    fn before_user_exec_slow(&self, guard: &DisabledLocalIrqGuard) {
         let mut state = self.state.lock();
         state.fpu.before_user_exec(guard);
         #[cfg(target_arch = "x86_64")]
@@ -118,6 +135,7 @@ impl SuppUserContext {
             state.fs_base.before_user_exec(guard);
             state.gs_base.before_user_exec(guard);
         }
+        self.ready_for_user.store(true, Ordering::Release);
     }
 }
 
@@ -141,13 +159,19 @@ impl<R: UserReg> UserRegAccessor<'_, R> {
         R: Default,
     {
         let mut result = R::default();
-        (self.select_fn)(&mut self.context.state.lock()).copy_to(&mut result);
+        let mut state = self.context.state.lock();
+        self.context.ready_for_user.store(false, Ordering::Release);
+        (self.select_fn)(&mut state).copy_to(&mut result);
         result
     }
 
     /// Replaces the canonical value, dropping the old value after unlocking.
     pub(crate) fn set(&self, new_reg: R) {
-        let old_reg = (self.select_fn)(&mut self.context.state.lock()).replace(new_reg);
+        let old_reg = {
+            let mut state = self.context.state.lock();
+            self.context.ready_for_user.store(false, Ordering::Release);
+            (self.select_fn)(&mut state).replace(new_reg)
+        };
         drop(old_reg);
     }
 }

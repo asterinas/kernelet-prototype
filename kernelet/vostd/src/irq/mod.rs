@@ -4,9 +4,10 @@
 //!
 //! A kernelet cannot disable the host processor's interrupts, and must not: the
 //! host's timer, its IPIs and its device interrupts are none of the sandbox's
-//! business. A separate flag in the vCPU record masks virtual interrupt
-//! delivery. An IRQ mask pins the guest task and prevents local handler
-//! reentry; a preemption guard only prohibits guest task switching.
+//! business.
+//! A separate flag in the vCPU record masks virtual interrupt delivery.
+//! An IRQ mask pins the guest task and prevents local handler reentry;
+//! a preemption guard only prohibits guest task switching.
 
 use core::mem::offset_of;
 
@@ -103,6 +104,17 @@ impl DisabledLocalIrqGuard {
     pub(crate) unsafe fn from_switch() -> Self {
         Self { _private: () }
     }
+
+    /// Reclaims the sole user-entry guard transferred through the host.
+    ///
+    /// # Safety
+    ///
+    /// The active user descriptor must own exactly one forgotten guard on this
+    /// vCPU, and no other code may reconstruct that ownership.
+    pub(crate) unsafe fn from_user_loop() -> Self {
+        assert!(has_single_enabled_guard());
+        Self { _private: () }
+    }
 }
 
 impl GuardTransfer for DisabledLocalIrqGuard {
@@ -127,8 +139,8 @@ impl Drop for DisabledLocalIrqGuard {
 mod level;
 pub use level::InterruptLevel;
 
-pub(crate) fn enter(f: impl FnOnce(), privilege: crate::cpu::PrivilegeLevel) {
-    level::enter(f, privilege);
+pub(crate) fn enter(handler_fn: impl FnOnce(), privilege: crate::cpu::PrivilegeLevel) {
+    level::enter(handler_fn, privilege);
 }
 
 type BottomHalf = fn(DisabledLocalIrqGuard, u8) -> DisabledLocalIrqGuard;
@@ -151,6 +163,25 @@ pub(crate) fn finish_tick() {
     if let Some(handler_fn) = BOTTOM_HALF.get() {
         drop(handler_fn(disable_local(), TIMER_VECTOR));
     }
+}
+
+/// Consumes the sole IRQ guard transferred to an ordinary user-loop entry.
+///
+/// # Safety
+///
+/// The current descriptor must own exactly one forgotten user-entry guard and
+/// no other code may reconstruct it. IRQs stay masked until its counted hold
+/// is removed, then pending work is delivered exactly as in the ordinary drop.
+#[inline(always)]
+pub(crate) unsafe fn consume_user_loop_guard() {
+    // Every root/return performs the unconditional assert_user_entry before
+    // transferring this guard. User execution cannot write the supervisor-only
+    // record, and Host preserves its mask/count until this registered callback.
+    // As with from_switch, the unsafe caller transfers proven ownership;
+    // the check here diagnoses a violated internal contract in debug builds.
+    debug_assert!(has_single_enabled_guard());
+    set_mask_state(0);
+    crate::arch::irq::enable_local();
 }
 
 /// Verifies that an exhausted depth cannot wrap into an enabled state.

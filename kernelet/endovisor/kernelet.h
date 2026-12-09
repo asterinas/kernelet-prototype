@@ -37,7 +37,9 @@
 /* The image ABI. Mirrors vostd/src/abi.rs; keep the two in step.     */
 /* ------------------------------------------------------------------ */
 
-#define KLET_ABI_VERSION 65551ULL
+#define KLET_ABI_VERSION 65558ULL
+#define KLET_USER_AUX_DIRTY_FS (1U << 0)
+#define KLET_USER_AUX_DIRTY_GS (1U << 1)
 #define KLET_BOOT_STABLE_TSC BIT(0)
 #define KLET_BOOT_FOUR_LEVEL_PT BIT(1)
 #define KLET_BOOT_AGENT_XFER BIT(2)
@@ -124,7 +126,7 @@ struct klet_boot_args {
 	u64 grant_len;
 	u64 linear_map_base;
 	u64 nr_vcpus;
-	// Legacy host offsets, unused by experimental FS-relative guest access.
+	// Legacy host offsets, unused by GS-relative guest access.
 	// `hooks_vrec_off` is reserved and zero; it no longer locates a record.
 	u64 gs_current_task;
 	u64 gs_preempt_count;
@@ -161,6 +163,18 @@ struct klet_user_ctx {
 	u64 fs_base, gs_base;
 	u16 fsindex, gsindex;
 	u32 pkru;
+	// Nonzero while canonical general registers belong to this carrier frame.
+	u64 frame;
+};
+
+// Pinned task-owned callback state; immutable entries follow its two stacks.
+struct klet_user_loop {
+	struct klet_user_ctx *context;
+	void *root_sp;
+	void *event_sp;
+	void (*syscall_entry)(struct klet_user_loop *, u64);
+	void (*exception_entry)(struct klet_user_loop *, u64);
+	void (*kernel_event_entry)(struct klet_user_loop *, u64);
 };
 
 // One virtual CPU's shared record, selected by GS during guest execution.
@@ -198,8 +212,8 @@ struct klet_vcpu_rec {
 	u64 virq_ip;
 	/*
 	 * The address space this vCPU has activated: a space id, 0 for none.
-	 * Written by vm_activate, read on the way to user mode to know which
-	 * Linux address space the carrier must adopt.
+	 * Published by vm_activate after adopting the carrier mm.
+	 * User return does not repeat address-space adoption.
 	 */
 	u64 space;
 	// Low bound of the current normal task stack, published by vOSTD.
@@ -234,6 +248,13 @@ struct klet_vcpu_rec {
 	// Current Task owns this mapped stack; zero selects the bootstrap fallback.
 	// The guest publishes both stack bases while ordinary IRQs are masked.
 	u64 irq_stack;
+	// Guest publishes bits 0/1 for pending FS/GS writes while IRQs are masked.
+	// Host clears them only after validated TLS installation succeeds.
+	u32 user_aux_dirty;
+	// Stable task_pt_regs address, published before this carrier enters the image.
+	u64 user_frame;
+	// Current task's descriptor, published under the guest IRQ mask.
+	struct klet_user_loop *user_loop;
 };
 
 // Preserve Linux's interrupt-entry reserve on the interrupted normal stack.
@@ -339,6 +360,15 @@ struct klet_services {
 	// before terminating the operation. This service may sleep.
 	s64 (*vm_update_batch)(u64 space, const struct klet_vm_update *entries,
 			       u64 count, u64 operation);
+	// Snapshots live user FS base, GS base and packed FS/GS selectors.
+	// The guest supplies three writable kernel u64 words and masks guest IRQs
+	// until this synchronous nonblocking call returns; no task may migrate.
+	void (*user_aux_snapshot)(u64 *words);
+	// Suspends the root once; returns only when that guest task completes.
+	// Descriptor and enclosing state remain pinned through the call.
+	void (*user_loop_enter)(struct klet_user_loop *);
+	// Prepared user entry owns exactly one transferred guest IRQ guard.
+	void __noreturn (*user_loop_return)(struct klet_user_loop *);
 };
 
 struct klet_entry_table {
@@ -466,6 +496,11 @@ struct klet_tls {
 	u16 fsindex, gsindex;
 };
 
+enum klet_user_return_protocol {
+	KLET_USER_RETURN_GENERIC,
+	KLET_USER_RETURN_SYSCALL,
+};
+
 struct klet_carrier {
 	// Host callbacks recover the carrier from this embedded hook object.
 	struct carrier_event_hooks hooks;
@@ -486,9 +521,16 @@ struct klet_carrier {
 	void *reclaim_stack;
 	void *coro_sp;
 	void *linux_sp;
+	// Direct entries discard the old Linux C frames below task_pt_regs.
+	bool direct_entry;
+	enum klet_user_return_protocol user_return_protocol;
 	u64 run_ret;
 	struct klet_user_ctx *ctx;
 	struct klet_tls host_tls;
+	struct klet_tls user_tls_snapshot;
+	bool user_tls_snapshot_valid;
+	// Retain original host TLS across guest-kernel events and context switches.
+	bool tls_installed;
 	u32 host_pkru;
 
 	/*
@@ -850,7 +892,7 @@ extern const struct klet_services klet_services;
 extern bool klet_mirror;
 
 static inline struct klet_carrier *
-klet_carrier_of(struct carrier_event_hooks *hooks)
+klet_carrier_of(const struct carrier_event_hooks *hooks)
 {
 	return container_of(hooks, struct klet_carrier, hooks);
 }
@@ -943,6 +985,7 @@ enum klet_svc_op {
 	KLET_SVC_VCPU_RECLAIM_NOTIFY,
 	KLET_SVC_MEM_FREE_BATCH,
 	KLET_SVC_VM_UPDATE_BATCH,
+	KLET_SVC_USER_AUX_SNAPSHOT,
 };
 
 /*
@@ -962,6 +1005,15 @@ struct klet_svc_args {
 
 /* switch.S */
 void klet_switch(void **save_sp, void *new_sp);
+void __noreturn klet_resume_saved_stack(void *sp);
+void __noreturn klet_enter_user_loop_direct(void *event_sp, void *entry,
+					    struct klet_user_loop *loop,
+					    u64 reason);
+void __noreturn klet_return_on_linux_stack(void *linux_sp,
+					   struct klet_carrier *c);
+void klet_save_and_return(void **save_sp, void *linux_sp,
+			  struct klet_carrier *c);
+void __noreturn klet_complete_user_return(struct klet_carrier *c);
 // Invokes an image entry after aligning its stack for the Rust SysV ABI.
 void klet_call_guest(const void *entry, unsigned long arg0, unsigned long arg1);
 void klet_coro_trampoline(void);

@@ -14,7 +14,7 @@
 //! - [`MemStats`], counters of the host's memory paths, for the tests.
 //!
 //! vOSTD calls no Linux symbol. Host services arrive through [`Services`].
-//! Experimental ABI 65551 maps [`VcpuRec`] into a fixed Linux GS window.
+//! Experimental ABI 65558 maps [`VcpuRec`] into a fixed Linux GS window.
 //! The legacy host offsets remain in [`BootArgs`] but are not used for local
 //! access. This variant requires host preemption mirroring to be disabled.
 
@@ -26,7 +26,7 @@ use core::{
 use crate::arch::trap::RawUserContext;
 
 /// The base image ABI. An image declares required table extensions in its boot requirements.
-pub const KLET_ABI_VERSION: u64 = 65551;
+pub const KLET_ABI_VERSION: u64 = 65558;
 
 /// Fixed offset of the vCPU alias within Linux kernel GS.
 pub(crate) const LOCAL_GS_OFFSET: usize = 4096;
@@ -34,6 +34,10 @@ pub(crate) const LOCAL_GS_OFFSET: usize = 4096;
 const KLET_BOOT_STABLE_TSC: u32 = 1 << 0;
 const KLET_BOOT_FOUR_LEVEL_PT: u32 = 1 << 1;
 const KLET_BOOT_AGENT_XFER: u32 = 1 << 2;
+
+// Shared dirty-bit assignments for the lazily installed user TLS state.
+pub(crate) const USER_AUX_DIRTY_FS: u32 = 1 << 0;
+pub(crate) const USER_AUX_DIRTY_GS: u32 = 1 << 1;
 
 // Return values of the user_run service.
 pub(crate) const KLET_RUN_SYSCALL: u64 = 0;
@@ -275,7 +279,41 @@ pub struct Services {
     /// completed. A short prefix requires terminating the operation, after
     /// transferring frame ownership for the completed maps. May sleep.
     pub vm_update_batch: unsafe extern "C" fn(u64, *const VmUpdate, u64, u64) -> i64,
+    /// Snapshots the current carrier's live user FS/GS bases and selectors.
+    /// The caller masks guest IRQs and supplies writable kernel storage for
+    /// three u64 words: FS base, GS base, and FS | (GS selector << 16).
+    /// No guest task may migrate across this synchronous, nonblocking call.
+    pub user_aux_snapshot: unsafe extern "C" fn(*mut [u64; 3]),
+    /// Suspends the root continuation once.
+    /// Ordinary events use the descriptor's typed entries
+    /// until completion resumes this call on the same guest task.
+    /// The descriptor and its enclosing state must remain pinned and writable.
+    pub user_loop_enter: unsafe extern "C" fn(*mut UserLoop),
+    /// Returns the current task's prepared context to Host without saving a
+    /// guest coroutine.
+    /// Exactly one transferred IRQ guard protects user entry.
+    pub user_loop_return: unsafe extern "C" fn(*mut UserLoop) -> !,
 }
+
+const _: () = assert!(core::mem::size_of::<Services>() == 288);
+
+/// Task-owned event entries and the original root continuation.
+///
+/// The backend initializes the immutable entries, the host fills the two stack
+/// addresses on first suspension, and the owner refreshes `context` before each
+/// return.
+/// Only the running task may publish this descriptor in its vCPU record.
+#[repr(C)]
+pub struct UserLoop {
+    pub(crate) context: *mut RawUserContext,
+    pub(crate) root_sp: usize,
+    pub(crate) event_sp: usize,
+    pub(crate) syscall_entry: unsafe extern "C" fn(*mut UserLoop, u64) -> !,
+    pub(crate) exception_entry: unsafe extern "C" fn(*mut UserLoop, u64) -> !,
+    pub(crate) kernel_event_entry: unsafe extern "C" fn(*mut UserLoop, u64) -> !,
+}
+
+const _: () = assert!(core::mem::size_of::<UserLoop>() == 48);
 
 /// Maximum number of page-table updates in one host call.
 pub const VM_UPDATE_BATCH_MAX: usize = 64;
@@ -417,6 +455,14 @@ pub struct VcpuRec {
     /// Published with stack_limit while IRQs are masked. This mapped stack belongs
     /// to the current Task and remains alive until the task cannot resume.
     pub irq_stack: UnsafeCell<u64>,
+    /// Pending virtual FS/GS writes: bit 0 is FS, bit 1 is GS. The guest
+    /// updates this under its IRQ mask; the host clears it after installation.
+    pub user_aux_dirty: AtomicU32,
+    /// Stable task_pt_regs address of this carrier, published before image entry.
+    pub user_frame: u64,
+    /// Current task's pinned event descriptor, or zero for legacy/kernel tasks.
+    /// Published by the owner while IRQs are masked, including after a switch.
+    pub user_loop: UnsafeCell<usize>,
 }
 
 // SAFETY: every field the kernelet writes belongs to the one virtual CPU that
