@@ -28,7 +28,7 @@ use core::{
 use crate::arch::trap::RawUserContext;
 
 /// The base image ABI. An image declares required table extensions in its boot requirements.
-pub const KLET_ABI_VERSION: u64 = 9;
+pub const KLET_ABI_VERSION: u64 = 10;
 
 const KLET_BOOT_STABLE_TSC: u32 = 1 << 0;
 const KLET_BOOT_FOUR_LEVEL_PT: u32 = 1 << 1;
@@ -157,6 +157,10 @@ pub struct MemStats {
     pub wakes: AtomicU64,
     pub spaces: AtomicU64,
     pub lifted: AtomicU64,
+    pub map_batches: AtomicU64,
+    pub protect_batches: AtomicU64,
+    pub batch_maps: AtomicU64,
+    pub batch_protects: AtomicU64,
 }
 
 /// The host functions the kernelet may call.
@@ -234,7 +238,33 @@ pub struct Services {
     pub console_read_byte: unsafe extern "C" fn() -> i64,
     /// Transfers bytes on one of the managed sandbox's nonblocking agent sockets.
     pub agent_xfer: unsafe extern "C" fn(u64, u64, *mut u8, u64) -> i64,
+    /// Applies a bounded list of maps or permission changes in order, without
+    /// flushing. The immutable kernel-addressed list must remain valid until
+    /// return. The caller holds the exclusive cursor locks and frame references.
+    /// Returns the completed prefix length; a negative error means no entry
+    /// completed. A short prefix requires terminating the operation, after
+    /// transferring frame ownership for the completed maps. May sleep.
+    pub vm_update_batch: unsafe extern "C" fn(u64, *const VmUpdate, u64, u64) -> i64,
 }
+
+/// Maximum number of page-table updates in one host call.
+pub const VM_UPDATE_BATCH_MAX: usize = 64;
+pub(crate) const VM_BATCH_MAP: u64 = 0;
+pub(crate) const VM_BATCH_PROTECT: u64 = 1;
+
+/// One map or protection change in a synchronous host request.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct VmUpdate {
+    pub va: u64,
+    /// Ignored for permission changes.
+    pub paddr: u64,
+    pub prot: u32,
+    pub reserved: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<VmUpdate>() == 24);
+const _: () = assert!(core::mem::offset_of!(VmUpdate, prot) == 16);
 
 /// The kernelet functions the host may call.
 #[repr(C)]

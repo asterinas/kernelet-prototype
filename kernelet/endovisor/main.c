@@ -688,6 +688,12 @@ static void __exit klet_exit(void)
 	{
 		struct klet_mem_stats *m = &t->mem;
 
+		pr_info("kernelet: BATCHSTATS map_batches=%lld protect_batches=%lld batch_maps=%lld batch_protects=%lld\n",
+			atomic64_read(&m->map_batches),
+			atomic64_read(&m->protect_batches),
+			atomic64_read(&m->batch_maps),
+			atomic64_read(&m->batch_protects));
+
 		pr_info("kernelet: MEMSTATS faults=%lld mkwrites=%lld reported=%lld kernel_faults=%lld maps=%lld unmaps=%lld unmapped=%lld protects=%lld protected=%lld flushes=%lld flush_alls=%lld waits=%lld wait_sleeps=%lld wakes=%lld spaces=%lld\n",
 			atomic64_read(&m->faults), atomic64_read(&m->mkwrites),
 			atomic64_read(&m->reported),
