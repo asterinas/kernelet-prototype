@@ -366,6 +366,7 @@ long klet_sandbox_create(struct klet_create __user *uarg)
 	mutex_init(&inst->archive_mutex);
 	spin_lock_init(&inst->lock);
 	init_waitqueue_head(&inst->arrive_wq);
+	init_waitqueue_head(&inst->reclaim_wq);
 	init_waitqueue_head(&inst->exit_wq);
 	init_waitqueue_head(&inst->input_wq);
 	INIT_KFIFO(inst->console_input);
@@ -380,8 +381,9 @@ long klet_sandbox_create(struct klet_create __user *uarg)
 	inst->memory_initial = initial;
 	inst->memory_max = max;
 	inst->max_tasks = cr.max_tasks;
-	inst->kstack_max = min_t(u64, cr.max_tasks, UINT_MAX - KLET_MAX_VCPUS) +
-			   cr.nr_vcpus;
+	inst->kstack_max = 2 * min_t(u64, cr.max_tasks,
+				     (UINT_MAX - 4 * KLET_MAX_VCPUS) / 2) +
+			   4 * cr.nr_vcpus;
 	inst->cmdline = cmdline;
 	cmdline = NULL;
 	inst->cgrp = cgrp;
@@ -911,18 +913,15 @@ static void klet_fold_counters(struct klet_inst *inst)
 	if (mfrom)
 		for (i = 0; i < sizeof(t->mem) / sizeof(atomic64_t); i++)
 			atomic64_add(atomic64_read(&mfrom[i]), &mto[i]);
-	if (atomic_read(&inst->longest_defer_us) >
-	    atomic_read(&t->longest_defer_us))
-		atomic_set(&t->longest_defer_us,
-			   atomic_read(&inst->longest_defer_us));
-	if (atomic_read(&inst->longest_tick_gap_us) >
-	    atomic_read(&t->longest_tick_gap_us))
-		atomic_set(&t->longest_tick_gap_us,
-			   atomic_read(&inst->longest_tick_gap_us));
+	klet_atomic_max(&t->longest_defer_us,
+			(u32)atomic_read(&inst->longest_defer_us));
+	klet_atomic_max(&t->longest_tick_gap_us,
+			(u32)atomic_read(&inst->longest_tick_gap_us));
 	for (f = 0;
 	     f < min(atomic_read(&inst->forced_recorded), KLET_FORCED_RECORDS);
 	     f++) {
-		int j = atomic_inc_return(&t->forced_recorded) - 1;
+		int j = atomic_fetch_add_unless(&t->forced_recorded, 1,
+						KLET_FORCED_RECORDS);
 
 		if (j < KLET_FORCED_RECORDS)
 			t->forced_rec[j] = inst->forced_rec[f];
