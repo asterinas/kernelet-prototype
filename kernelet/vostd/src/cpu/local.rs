@@ -14,7 +14,7 @@
 //! `task::preempt::cpu_local` updates it the way real OSTD does, with one
 //! read-modify-write instruction.
 
-use core::cell::UnsafeCell;
+use core::{arch::asm, cell::UnsafeCell};
 
 use super::{CpuId, MAX_CPUS};
 use crate::util::id_set::Id;
@@ -136,6 +136,64 @@ impl<T: Copy> CpuLocalCell<T> {
         T: core::ops::BitOr<Output = T>,
     {
         self.update(|value| value | rhs);
+    }
+}
+
+impl CpuLocalCell<u32> {
+    /// Adds to this vCPU's value under an existing pin, rejecting overflow.
+    ///
+    /// Local interrupt handlers may update the cell between instructions.
+    /// The compare-and-exchange retries without losing those updates.
+    pub(crate) fn checked_add_with(
+        &self,
+        guard: &impl crate::task::atomic_mode::AsAtomicModeGuard,
+        value: u32,
+    ) -> Option<u32> {
+        self.fetch_update_with(guard, |old| old.checked_add(value))
+    }
+
+    /// Subtracts under an existing pin, saturating at zero.
+    pub(crate) fn saturating_sub_with(
+        &self,
+        guard: &impl crate::task::atomic_mode::AsAtomicModeGuard,
+        value: u32,
+    ) {
+        self.fetch_update_with(guard, |old| Some(old.saturating_sub(value)));
+    }
+
+    fn fetch_update_with(
+        &self,
+        guard: &impl crate::task::atomic_mode::AsAtomicModeGuard,
+        update_fn: impl Fn(u32) -> Option<u32>,
+    ) -> Option<u32> {
+        let cpu = super::PinCurrentCpu::current_cpu(guard.as_atomic_mode_guard()).as_usize();
+        // SAFETY: the guard keeps execution on this guest vCPU. Each cell is
+        // naturally aligned, and the backing array outlives this operation.
+        let slot = unsafe { (self.slots.get() as *mut u32).add(cpu) };
+        // SAFETY: only this vCPU writes the slot. An aligned scalar read can
+        // be interrupted before or after it; the CAS revalidates its result.
+        let mut old = unsafe { slot.read_volatile() };
+        loop {
+            let new = update_fn(old)?;
+            let actual: u32;
+            // SAFETY: CMPXCHG cannot be split by a local interrupt. The slot
+            // has one guest executor, so no LOCK prefix is needed. A host
+            // pause or migration preserves its address and cannot introduce
+            // a second writer. The asm's memory clobber orders compiler access.
+            unsafe {
+                asm!(
+                    "cmpxchg dword ptr [{slot}], {new:e}",
+                    slot = in(reg) slot,
+                    new = in(reg) new,
+                    inout("eax") old => actual,
+                    options(nostack),
+                );
+            }
+            if actual == old {
+                return Some(old);
+            }
+            old = actual;
+        }
     }
 }
 
