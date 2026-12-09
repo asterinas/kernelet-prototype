@@ -112,6 +112,23 @@ impl Backend {
         assert!(r == 1, "vm_protect({:#x}) failed with {}", va, r);
     }
 
+    /// Applies a synchronous batch and returns its completed prefix.
+    pub(crate) fn update_batch(&self, updates: &[abi::VmUpdate], operation: u64) -> usize {
+        if updates.is_empty() {
+            return 0;
+        }
+        sleeping("vm_update_batch");
+        assert!(updates.len() <= abi::VM_UPDATE_BATCH_MAX);
+        // SAFETY: the immutable slice remains live throughout the synchronous
+        // call. Its caller holds both cursor locks and all frame references.
+        let done = unsafe {
+            (svc().vm_update_batch)(self.id, updates.as_ptr(), updates.len() as u64, operation)
+        };
+        assert!(done >= 0, "vm_update_batch failed with {}", done);
+        assert!(done as usize <= updates.len());
+        done as usize
+    }
+
     /// `len == usize::MAX`: everything. Never sleeps.
     pub(crate) fn flush(&self, va: Vaddr, len: usize) {
         let len = if len == usize::MAX {

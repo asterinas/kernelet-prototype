@@ -1,6 +1,6 @@
 # Generic optimization benchmark branch
 
-This branch integrates the generic performance prototype onto main commit `033dc972d`. It is an experimental CI comparison branch and is not intended for merging as one patch. The frozen prototype remains separate. Changes here use image ABI 65550, requiring this branch's Linux patches, endovisor and guest image together.
+This branch integrates the generic performance prototype onto main commit `033dc972d`. It is an experimental CI comparison branch and is not intended for merging as one patch. The frozen prototype remains separate. Changes here use image ABI 65551, requiring this branch's Linux patches, endovisor and guest image together.
 
 ## Included changes
 

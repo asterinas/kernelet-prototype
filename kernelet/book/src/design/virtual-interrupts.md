@@ -2,7 +2,7 @@
 
 Linux owns physical interrupts. The guest kernel receives virtual timer, reschedule and console events through a pending word and controlled guest entry points. In this branch, delivering an interrupt and switching a guest task are separate decisions: a guest preemption guard permits ordinary interrupt handlers but prevents guest task switching. Only the guest IRQ mask defers ordinary handlers. Linux can independently schedule the carrier in either case.
 
-This chapter describes the integrated ABI 65550 branch. Concrete structures and entry points are declared in `endovisor/kernelet.h` and `vostd/src/abi.rs`.
+This chapter describes the integrated ABI 65551 branch. Concrete structures and entry points are declared in `endovisor/kernelet.h` and `vostd/src/abi.rs`.
 
 ## Bits in a record
 

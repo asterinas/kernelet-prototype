@@ -37,7 +37,7 @@
 /* The image ABI. Mirrors vostd/src/abi.rs; keep the two in step.     */
 /* ------------------------------------------------------------------ */
 
-#define KLET_ABI_VERSION 65550ULL
+#define KLET_ABI_VERSION 65551ULL
 #define KLET_BOOT_STABLE_TSC BIT(0)
 #define KLET_BOOT_FOUR_LEVEL_PT BIT(1)
 #define KLET_BOOT_AGENT_XFER BIT(2)
@@ -112,6 +112,10 @@ struct klet_mem_stats {
 	atomic64_t spaces; /* spaces created */
 	atomic64_t
 		lifted; /* vm_* entered with the kernelet's mirror raised, lifted */
+	atomic64_t map_batches;
+	atomic64_t protect_batches;
+	atomic64_t batch_maps;
+	atomic64_t batch_protects;
 };
 
 struct klet_boot_args {
@@ -257,6 +261,21 @@ struct klet_mem_free {
 static_assert(sizeof(struct klet_mem_free) == 16);
 static_assert(offsetof(struct klet_mem_free, align) == 8);
 
+#define KLET_VM_UPDATE_BATCH_MAX 64
+#define KLET_VM_BATCH_MAP 0
+#define KLET_VM_BATCH_PROTECT 1
+
+// One mapping or permission change in a synchronous batch.
+struct klet_vm_update {
+	u64 va;
+	u64 paddr; // Ignored for permission changes.
+	u32 prot;
+	u32 reserved;
+};
+
+static_assert(sizeof(struct klet_vm_update) == 24);
+static_assert(offsetof(struct klet_vm_update, prot) == 16);
+
 struct klet_services {
 	u64 abi_version;
 	void (*log_write)(const char *ptr, u64 len);
@@ -312,6 +331,14 @@ struct klet_services {
 	// or reuse any entry. Unreleased backing remains tracked for teardown.
 	// Zero count succeeds without reading the list. Host execution may block.
 	s64 (*mem_free_batch)(const struct klet_mem_free *entries, u64 count);
+	// Applies up to `KLET_VM_UPDATE_BATCH_MAX` updates in order, without flushing.
+	// The immutable kernel-addressed list must remain readable until return.
+	// The caller holds the exclusive range locks and owns the mapped frames.
+	// Returns the completed prefix length, or a negative error before any update.
+	// A short prefix must not be retried; account for completed map references
+	// before terminating the operation. This service may sleep.
+	s64 (*vm_update_batch)(u64 space, const struct klet_vm_update *entries,
+			       u64 count, u64 operation);
 };
 
 struct klet_entry_table {
@@ -915,6 +942,7 @@ enum klet_svc_op {
 	KLET_SVC_VCPU_RECLAIM_WAIT,
 	KLET_SVC_VCPU_RECLAIM_NOTIFY,
 	KLET_SVC_MEM_FREE_BATCH,
+	KLET_SVC_VM_UPDATE_BATCH,
 };
 
 /*
@@ -1007,6 +1035,9 @@ s64 klet_do_vm_activate(struct klet_carrier *c, u64 id);
 s64 klet_do_vm_map(struct klet_carrier *c, u64 id, u64 va, u64 paddr, u32 prot);
 s64 klet_do_vm_unmap(struct klet_carrier *c, u64 id, u64 va, u64 len);
 s64 klet_do_vm_protect(struct klet_carrier *c, u64 id, u64 va, u32 prot);
+s64 klet_do_vm_update_batch(struct klet_carrier *c, u64 id,
+			    const struct klet_vm_update *entries, u64 count,
+			    u64 operation);
 s64 klet_do_vm_flush(struct klet_carrier *c, u64 id, u64 va, u64 len);
 s64 klet_do_vm_wait(struct klet_carrier *c, u64 id, u32 stripe, u64 expected);
 s64 klet_do_vm_wake(struct klet_carrier *c, u64 id, u32 stripe);

@@ -2,7 +2,7 @@
 
 Linux schedules each carrier as an ordinary Linux task. The guest schedules its own tasks on the virtual CPUs those carriers represent. This branch separates those decisions: a guest preemption guard prevents a guest task switch, while Linux remains free to suspend or migrate the carrier. A guest IRQ guard controls ordinary virtual interrupt delivery and does not change Linux's scheduling eligibility.
 
-This chapter describes the integrated benchmark branch, whose image ABI is 65550. It replaces the earlier experiment that mirrored guest critical sections into Linux's preemption count. The parameter `klet_mirror=1` is rejected by this ABI.
+This chapter describes the integrated benchmark branch, whose image ABI is 65551. It replaces the earlier experiment that mirrored guest critical sections into Linux's preemption count. The parameter `klet_mirror=1` is rejected by this ABI.
 
 ## Problem 1: a Linux that does not preempt kernel code
 

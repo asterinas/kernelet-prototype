@@ -14,7 +14,7 @@
 //! - [`MemStats`], counters of the host's memory paths, for the tests.
 //!
 //! vOSTD calls no Linux symbol. Host services arrive through [`Services`].
-//! Experimental ABI 65550 maps [`VcpuRec`] into a fixed Linux GS window.
+//! Experimental ABI 65551 maps [`VcpuRec`] into a fixed Linux GS window.
 //! The legacy host offsets remain in [`BootArgs`] but are not used for local
 //! access. This variant requires host preemption mirroring to be disabled.
 
@@ -26,7 +26,7 @@ use core::{
 use crate::arch::trap::RawUserContext;
 
 /// The base image ABI. An image declares required table extensions in its boot requirements.
-pub const KLET_ABI_VERSION: u64 = 65550;
+pub const KLET_ABI_VERSION: u64 = 65551;
 
 /// Fixed offset of the vCPU alias within Linux kernel GS.
 pub(crate) const LOCAL_GS_OFFSET: usize = 4096;
@@ -158,6 +158,10 @@ pub struct MemStats {
     pub wakes: AtomicU64,
     pub spaces: AtomicU64,
     pub lifted: AtomicU64,
+    pub map_batches: AtomicU64,
+    pub protect_batches: AtomicU64,
+    pub batch_maps: AtomicU64,
+    pub batch_protects: AtomicU64,
 }
 
 /// The host functions the kernelet may call.
@@ -264,7 +268,33 @@ pub struct Services {
     /// instance, without retrying or reusing entries. Teardown frees the remainder.
     /// This service allocates no memory for the list, but host execution may block.
     pub mem_free_batch: unsafe extern "C" fn(entries: *const MemFree, count: u64) -> i64,
+    /// Applies a bounded list of maps or permission changes in order, without
+    /// flushing. The immutable kernel-addressed list must remain valid until
+    /// return. The caller holds the exclusive cursor locks and frame references.
+    /// Returns the completed prefix length; a negative error means no entry
+    /// completed. A short prefix requires terminating the operation, after
+    /// transferring frame ownership for the completed maps. May sleep.
+    pub vm_update_batch: unsafe extern "C" fn(u64, *const VmUpdate, u64, u64) -> i64,
 }
+
+/// Maximum number of page-table updates in one host call.
+pub const VM_UPDATE_BATCH_MAX: usize = 64;
+pub(crate) const VM_BATCH_MAP: u64 = 0;
+pub(crate) const VM_BATCH_PROTECT: u64 = 1;
+
+/// One map or protection change in a synchronous host request.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct VmUpdate {
+    pub va: u64,
+    /// Ignored for permission changes.
+    pub paddr: u64,
+    pub prot: u32,
+    pub reserved: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<VmUpdate>() == 24);
+const _: () = assert!(core::mem::offset_of!(VmUpdate, prot) == 16);
 
 /// Maximum number of entries in one synchronous release request.
 pub const MEM_FREE_BATCH_MAX: usize = 224;

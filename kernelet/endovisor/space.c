@@ -876,6 +876,81 @@ s64 klet_do_vm_protect(struct klet_carrier *c, u64 id, u64 va, u32 prot)
 	return 1;
 }
 
+// Applies a bounded batch while retaining one space reference and VMA lock.
+// Each descriptor is snapshotted before validation; a failed entry stops the
+// batch and returns its completed prefix so frame ownership remains countable.
+s64 klet_do_vm_update_batch(struct klet_carrier *c, u64 id,
+			    const struct klet_vm_update *entries, u64 count,
+			    u64 operation)
+{
+	struct vm_area_struct *vma;
+	struct klet_space *sp;
+	u64 done = 0;
+	s64 err = -KLET_INVALID;
+
+	if (count > KLET_VM_UPDATE_BATCH_MAX ||
+	    (operation != KLET_VM_BATCH_MAP &&
+	     operation != KLET_VM_BATCH_PROTECT))
+		return err;
+	if (!count)
+		return 0;
+	if (!entries || (u64)entries + count * sizeof(*entries) < (u64)entries)
+		return err;
+	sp = klet_space_get(c->inst, id);
+	if (!sp)
+		return err;
+	vma = klet_space_lock_area(sp);
+	if (!vma) {
+		klet_space_put(sp);
+		return err;
+	}
+	if (operation == KLET_VM_BATCH_MAP)
+		KSTAT_INC(c->inst, map_batches);
+	else
+		KSTAT_INC(c->inst, protect_batches);
+
+	for (; done < count; done++) {
+		struct klet_vm_update entry;
+		struct klet_pte_ctx ctx = { .done = false };
+
+		if (copy_from_kernel_nofault(&entry, &entries[done],
+					     sizeof(entry))) {
+			err = -EFAULT;
+			break;
+		}
+		err = -KLET_INVALID;
+		if (entry.reserved || (entry.va & ~PAGE_MASK) ||
+		    entry.va < sp->start || entry.va >= sp->end)
+			break;
+		err = klet_prot_to_pgprot(entry.prot, &ctx.prot);
+		if (err)
+			break;
+		if (operation == KLET_VM_BATCH_MAP) {
+			KSTAT_INC(c->inst, maps);
+			klet_test_sleep(entry.prot);
+			err = klet_space_insert(sp, vma, entry.va, entry.paddr,
+						ctx.prot);
+		} else {
+			KSTAT_INC(c->inst, protects);
+			err = klet_space_ptes(sp->mm, entry.va, PAGE_SIZE,
+					      klet_pte_protect, &ctx);
+			if (!err && !ctx.done)
+				err = -KLET_INVALID;
+			if (!err)
+				KSTAT_INC(c->inst, protected_);
+		}
+		if (err)
+			break;
+	}
+	if (operation == KLET_VM_BATCH_MAP)
+		atomic64_add(done, &c->inst->mem_stats->batch_maps);
+	else
+		atomic64_add(done, &c->inst->mem_stats->batch_protects);
+	mmap_read_unlock(sp->mm);
+	klet_space_put(sp);
+	return done ? (s64)done : err;
+}
+
 /* ------------------------------------------------------------------ */
 /* vm_flush: synchronous, never sleeps                                */
 /* ------------------------------------------------------------------ */

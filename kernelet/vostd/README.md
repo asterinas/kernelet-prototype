@@ -31,7 +31,7 @@ and [What vOSTD adds on top](../book/src/design/what-vostd-adds-on-top.md).
 
 ## CPU-local experiment
 
-This worktree uses experimental ABI 65550. A fixed Linux GS window aliases a
+This worktree uses experimental ABI 65551. A fixed Linux GS window aliases a
 page-aligned vCPU record followed by the image's CPU-local cell template. Integer
 operations use single GS-relative instructions. Generic copies recover the
 original stable backing pointer and exclude local interrupt reentry. The host
