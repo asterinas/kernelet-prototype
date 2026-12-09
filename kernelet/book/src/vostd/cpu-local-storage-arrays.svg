@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="530" viewBox="0 0 1200 530" role="img" aria-label="4. Array-backed CPU-local forms still exist">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#475569"/></marker></defs>
+<rect width="1200" height="530" fill="white"/>
+<g font-family="DejaVu Sans,sans-serif" fill="#0f172a">
+<text x="32" y="42" font-size="27" fill="#0f172a" font-weight="bold" text-anchor="start">4. Array-backed CPU-local forms still exist</text>
+<text x="35" y="95" font-size="22" fill="#0f172a" font-weight="bold" text-anchor="start">One object per variable; one slot per guest vCPU</text>
+<text x="35" y="161" font-size="24" fill="#0f172a" font-weight="bold" text-anchor="start">CpuLocal&lt;T&gt;</text>
+<text x="35" y="196" font-size="17" fill="#475569" font-weight="normal" text-anchor="start">cpu_local!  /  StaticCpuLocal&lt;T&gt;</text>
+<rect x="460" y="132" width="210" height="85" rx="9" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+<text x="565.0" y="182.32" font-size="23" fill="#0f172a" font-weight="normal" text-anchor="middle">slot 0</text>
+<rect x="680" y="132" width="210" height="85" rx="9" fill="#f0fdfa" stroke="#0d9488" stroke-width="2"/>
+<text x="785.0" y="182.32" font-size="23" fill="#0f172a" font-weight="normal" text-anchor="middle">slot 1</text>
+<rect x="900" y="132" width="260" height="85" rx="9" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2"/>
+<text x="1030.0" y="180.96" font-size="19" fill="#0f172a" font-weight="normal" text-anchor="middle">... slot MAX_CPUS-1</text>
+<text x="465" y="250" font-size="18" fill="#475569" font-weight="normal" text-anchor="start">select slot using vCPU id from the GS header</text>
+<text x="35" y="323" font-size="24" fill="#0f172a" font-weight="bold" text-anchor="start">CpuLocalCell&lt;T&gt;</text>
+<text x="35" y="358" font-size="17" fill="#475569" font-weight="normal" text-anchor="start">constructible with new(init)</text>
+<rect x="460" y="294" width="210" height="85" rx="9" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+<text x="565.0" y="344.32" font-size="23" fill="#0f172a" font-weight="normal" text-anchor="middle">slot 0</text>
+<rect x="680" y="294" width="210" height="85" rx="9" fill="#f0fdfa" stroke="#0d9488" stroke-width="2"/>
+<text x="785.0" y="344.32" font-size="23" fill="#0f172a" font-weight="normal" text-anchor="middle">slot 1</text>
+<rect x="900" y="294" width="260" height="85" rx="9" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2"/>
+<text x="1030.0" y="342.96" font-size="19" fill="#0f172a" font-weight="normal" text-anchor="middle">... slot MAX_CPUS-1</text>
+<text x="465" y="412" font-size="18" fill="#475569" font-weight="normal" text-anchor="start">select slot using vCPU id from the GS header</text>
+<text x="35" y="477" font-size="18" fill="#475569" font-weight="normal" text-anchor="start">Borrowed slots require an IRQ guard; constructible cell operations use internal IRQ protection.</text>
+<text x="35" y="510" font-size="18" fill="#475569" font-weight="normal" text-anchor="start">StaticCpuLocalCell&lt;T&gt;, created by cpu_local_cell!, is the template-backed form shown in figures 1-3.</text>
+</g></svg>
