@@ -1,22 +1,22 @@
 # The kernelet ABI
 
-The previous chapter was the view from above the framework: a kernel that allocates frames, maps pages and enters user mode. This chapter is the view from below: what is in the image file that the holder registered, and how the code in it talks to the host. Nothing in it runs yet; it is the shape that the next chapters fill in.
+[The first kernel we will run](../introduction/the-first-kernel-we-will-run.md) was the view from above the framework: a kernel that allocates frames, maps pages and enters user mode. This chapter is the view from below: what is in the image file that the holder registered, and how the code in it talks to the host. Nothing in it runs yet; it is the shape that the following mechanism chapters fill in.
 
 A kernelet image is two layers of code compiled into one file, held together by a third thing, an interface.
 
-1. **The kernel proper**, the hundred-line kernel of the last chapter: safe Rust, never edited.
+1. **The kernel proper**, the hundred-line kernel of [The first kernel we will run](../introduction/the-first-kernel-we-will-run.md): safe Rust, never edited.
 2. **vOSTD**, a Rust crate whose library name is `ostd`, so that the kernel proper's `use ostd::...` lines resolve to it. It offers every type and function the kernel proper uses, with the same names and signatures as the real OSTD. It is in `vostd/`.
 3. **The image ABI** (an *application binary interface* is the exact layout of what two separately compiled pieces of code pass each other), a few C-layout structures that both vOSTD and the endovisor know: what the host tells the kernelet at start, which functions the kernelet may call, and which functions the host may call. It is in `vostd/src/abi.rs` on the Rust side and `endovisor/kernelet.h` on the C side, and the two must agree byte for byte.
 
 The first two are the image's contents; the third is this chapter's subject.
 
-Registering an image validates the restricted PIE format described in [the endovisor UAPI](the-endovisor-uapi.md#the-image-format-and-its-requirements). The build links the kernel proper and vOSTD into one self-contained `ET_DYN` image, whose program headers fix the relative layout of code and data. The image imports no host symbols; it calls Linux through the service table supplied at entry. The ELF header's `e_entry` identifies the entry-table object below, which the endovisor reads rather than executing as an instruction.
+Registering an image validates the restricted PIE format described in [the endovisor UAPI](../endovisor/the-endovisor-uapi.md#the-image-format-and-its-requirements). The build links the kernel proper and vOSTD into one self-contained `ET_DYN` image, whose program headers fix the relative layout of code and data. The image imports no host symbols; it calls Linux through the service table supplied at entry. The ELF header's `e_entry` identifies the entry-table object below, which the endovisor reads rather than executing as an instruction.
 
 The registered kind owns one physical copy of the code and read-only data and a pristine template for writable data. Each sandbox gets a separate virtual mapping of that layout: shared physical pages for code and read-only data, fresh pages for writable data and zero-initialized storage. `R_X86_64_RELATIVE` relocations initialize its private pointers using its own load base. The entry table therefore contains addresses within that sandbox's code mapping. Multiple sandboxes of one kind can run concurrently; the code is shared, while globals, pointer tables and vOSTD's state are private.
 
 <div class="background">
 
-**Linux: modules and exported symbols.** A kernel module, code loaded into the running kernel with `insmod`, may call only the kernel functions that the kernel marks as **exported** (`EXPORT_SYMBOL` in the source); the rest are private to the kernel even though they are in the same address space. The endovisor is a module. A few functions it needs are not exported in a stock kernel, which is one of the two reasons for the patch in the next chapter.
+**Linux: modules and exported symbols.** A kernel module, code loaded into the running kernel with `insmod`, may call only the kernel functions that the kernel marks as **exported** (`EXPORT_SYMBOL` in the source); the rest are private to the kernel even though they are in the same address space. The endovisor is a module. A few functions it needs are not exported in a stock kernel, which is one of the two reasons for the patch in [Carrier hooks and patch overview](../endovisor/carrier-hooks.md).
 
 </div>
 
@@ -212,7 +212,7 @@ pub(crate) unsafe extern "C" fn kernelet_entry(boot: *const BootArgs, svc: *cons
 
 `__ostd_main` calls `main` and then `Task::yield_now()`, which, since `main` started a task, switches to it and never returns. That is how the hundred-line kernel goes from piece 1 to piece 3: `main` built a task and returned, and the framework's scheduler ran it.
 
-What remains unexplained is where `kernelet_entry` is *called from*: on which Linux task, on which stack, and how that task later enters user mode for the kernelet. Those are the next four chapters.
+What remains unexplained is where `kernelet_entry` is *called from*: on which Linux task, on which stack, and how that task later enters user mode for the kernelet. These questions are covered in [Carrier hooks and patch overview](../endovisor/carrier-hooks.md), [Carriers](../endovisor/carriers.md), [Two stacks](../endovisor/two-stacks.md), and [Into user mode and back](into-user-mode-and-back.md).
 
 <div class="recap">
 

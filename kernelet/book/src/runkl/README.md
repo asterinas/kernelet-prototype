@@ -2,6 +2,10 @@
 
 `runkl` runs an OCI bundle inside an Asterinas kernelet. Its host CLI follows the runc conventions used by container managers.
 
+This section owns the user-space runtime's design and its CLI and OCI contracts: container lifecycle, host and guest process organization, signals and streams, and configuration of namespaces, filesystems, devices, and resource limits. It explains how runtime decisions become calls to endovisor and requests to the guest agent.
+
+The host-program UAPI and Linux mechanisms behind those calls are defined in [Endovisor](../endovisor/README.md). The Rust execution environment and the endovisor–vOSTD ABI belong in [vOSTD](../vostd/README.md). Reference those interfaces here when explaining runtime behavior; give their contracts one authoritative definition in the owning section. Keep runtime design explanations distinct from concrete CLI and OCI specifications, and distinguish supported behavior from target behavior and explicit compatibility deviations.
+
 - [Developer guide](developer-guide.md) shows how to build, run and inspect a workload using the Make interface.
 - [runkl design](runkl-design.md) follows one container from creation to deletion and explains how the host PID proxy and guest agent handle signals, standard streams, and process exit.
 - [Current runkl limitations](limitation.md) collects missing features, skipped requests, temporary compatibility measures and guest-kernel limitations.

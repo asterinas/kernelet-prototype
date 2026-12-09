@@ -4,7 +4,7 @@ The kernelet's scheduler needs interrupts, and Linux leaves it none; this chapte
 
 ## Bits in a record
 
-A virtual interrupt is a bit in the `pending` word of a virtual CPU's record (chapter 11). The endovisor sets it from interrupt context or from another processor. The kernelet's handler for it runs as kernelet code on that virtual CPU's carrier, never in Linux's interrupt context, soon after. The endovisor raises the bits below. The LINES bit is reserved for devices.
+A virtual interrupt is a bit in the `pending` word of a virtual CPU's record ([Tasks and virtual CPUs](tasks-and-virtual-cpus.md)). The endovisor sets it from interrupt context or from another processor. The kernelet's handler for it runs as kernelet code on that virtual CPU's carrier, never in Linux's interrupt context, soon after. The endovisor raises the bits below. The LINES bit is reserved for devices.
 
 | bit | meaning | set by |
 |---|---|---|
@@ -81,7 +81,7 @@ static enum hrtimer_restart klet_watch_fn(struct hrtimer *timer)
 	} else {
 		/* in a critical section: the kernelet delivers it itself when the section ends */
 	}
-	/* 3. the bound on critical sections: the next chapter */
+	/* 3. the bound on critical sections: Sharing a processor politely */
 
 	if (!tick) {                                /* a requested firing goes back to its period's own expiry */
 		hrtimer_set_expires(timer, this_cpu_read(klet_watch_period_end));
@@ -94,7 +94,7 @@ static enum hrtimer_restart klet_watch_fn(struct hrtimer *timer)
 
 The callback's two tests keep it from redirecting anything but kernelet code. `klet_in_image_text` asks whether the interrupted instruction lies in the kernelet image's code; Linux's code and the endovisor's never do. `klet_in_kernelet` asks whether the carrier is running kernelet code and not a service: state `RUNNING`, depth 0, not asleep in `vcpu_idle`, and not *evicted*, that is, not already being forced out of kernelet code by the endovisor, as happens when the sandbox is being stopped. A carrier inside a service call is never redirected, because it may hold Linux's locks.
 
-`klet_virq_raise` sets the bit and does the two cheap things that get it noticed. It wakes the carrier if it is asleep in `vcpu_idle`. It flags the carrier (chapter 8) if it is in user mode, so that it comes back through the resume hook and `user_run` returns 2.
+`klet_virq_raise` sets the bit and does the two cheap things that get it noticed. It wakes the carrier if it is asleep in `vcpu_idle`. It flags the carrier ([Carriers](../endovisor/carriers.md)) if it is in user mode, so that it comes back through the resume hook and `user_run` returns 2.
 
 When the carrier is in kernelet code outside a critical section, the endovisor delivers at once, as a machine would, by changing one saved register:
 
@@ -128,7 +128,7 @@ The stub, in vOSTD's assembly, saves everything on the *current task's* kernelet
 
 Two build settings keep the stub short. The kernelet is built without vector instructions, so there is no vector state to save. The kernelet, like Linux, is compiled without a red zone, the 128 bytes below the stack pointer that user-mode code may use without moving it, so the stub may push below the interrupted `rsp`.
 
-The excerpt is in Intel syntax, destination first, as Rust's `global_asm!` has it; chapter 9's switch was in AT&T syntax, the GNU assembler's default, source first.
+The excerpt is in Intel syntax, destination first, as Rust's `global_asm!` has it; [Two stacks](../endovisor/two-stacks.md)'s switch was in AT&T syntax, the GNU assembler's default, source first.
 
 *Simplified from `vostd/src/vcpu.rs`: `klet_virq_entry`, `klet_virq_body`.*
 
@@ -154,7 +154,7 @@ extern "C" fn klet_virq_body() -> u64 {
     assert!(IMAGE_TEXT_LO <= ip && ip < IMAGE_TEXT_HI);   // never resume at an address the host made up
 
     let owns_mirror = get_guard_count() == 0;            // this upcall begins a critical section of its own
-    if owns_mirror { host_preempt_inc(); }               // the mirror of the next chapter: tell Linux so
+    if owns_mirror { host_preempt_inc(); }               // the mirror of Sharing a processor politely: tell Linux so
 
     run_handlers(rec);                                   // TICK: the timer callbacks; KICK: a look at the run queue
 
@@ -180,7 +180,7 @@ fn run_handlers(rec: &VcpuRec) {
 
 The check against the image's text range catches a bug in the endovisor's bookkeeping, so that a wrong address stops the kernelet instead of being jumped to. The host is trusted, so this is not a defense against it.
 
-Four lines raise Linux's preemption count while the handlers run, so that Linux does not take the processor in the middle; the next chapter explains them. `owns_mirror` is always true, since the endovisor redirects only when no guard is held (below); the test keeps the function correct if that ever changes.
+Four lines raise Linux's preemption count while the handlers run, so that Linux does not take the processor in the middle; [Sharing a processor politely](../design/sharing-a-processor-politely.md) explains them. `owns_mirror` is always true, since the endovisor redirects only when no guard is held (below); the test keeps the function correct if that ever changes.
 
 The `might_preempt` at the end adds **kernel-mode preemption**, which OSTD on a machine lacks: the handler may switch to another task before returning. That is how a tick ends a time slice in the middle of a kernel task's computation, as it does on a machine with a preemptible kernel.
 
@@ -219,7 +219,7 @@ When a critical section ends, vOSTD delivers whatever was left pending in it, wh
 ```rust
 pub(crate) fn irq_unmask() {
     let leaving = get_guard_count() == 0;       // the end of a critical section?
-    /* ... the next chapter's mirror ... */
+    /* ... Sharing a processor politely's mirror ... */
     set_irq_off(false);
     if leaving {
         vcpu::deliver_if_pending();             // a few loads and a branch
@@ -248,7 +248,7 @@ When the watch interrupts guest userspace, the endovisor saves the tenant's regi
 
 vOSTD then calls the kernel's `on_user_interrupt` hook with interrupts unmasked. Asterinas checks for preemption here. Its switch hooks preserve the interrupted thread's register state, so a CPU-bound application can yield its slice and receive a timer signal even if it issues no system calls. Small kernelets that maintain their own floating-point state can keep the default empty hook and choose their own switch points.
 
-Neither the flag nor the bit can be lost in a race. A flag set while the hook is already running is not lost, as chapter 7 arranged. `user_run` publishes `KLET_USER` and then reads `pending`, while `klet_virq_raise` sets the bit and then reads the state; as with idling, one of the two always sees the other, so a bit raised just as the carrier leaves is never stranded.
+Neither the flag nor the bit can be lost in a race. A flag set while the hook is already running is not lost, as [Carrier hooks and patch overview](../endovisor/carrier-hooks.md) arranged. `user_run` publishes `KLET_USER` and then reads `pending`, while `klet_virq_raise` sets the bit and then reads the state; as with idling, one of the two always sees the other, so a bit raised just as the carrier leaves is never stranded.
 
 ## The kick's interrupt
 
@@ -272,7 +272,7 @@ static void klet_kick_ipi(void *arg)            /* runs in interrupt context on 
 }
 ```
 
-A requested firing is not a tick, unless the period it cut short has already run out: the callback raises no TICK for it, does not count toward the next chapter's bound on critical sections, and puts the timer back on the expiry of the period it cut short, so a kick neither raises an extra tick nor delays the next one.
+A requested firing is not a tick, unless the period it cut short has already run out: the callback raises no TICK for it, does not count toward [Sharing a processor politely](../design/sharing-a-processor-politely.md)'s bound on critical sections, and puts the timer back on the expiry of the period it cut short, so a kick neither raises an extra tick nor delays the next one.
 
 A kick whose bit is already set does nothing at all, so a thousand kicks before the bit is taken cost one delivery.
 

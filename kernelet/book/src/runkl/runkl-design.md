@@ -119,7 +119,7 @@ The diagram follows one container across separate CLI invocations. Input and out
 
 Host monitors need a Linux PID whose signal and exit behavior represents the initial guest workload.
 
-A carrier PID cannot provide this process identity: one carrier can run several tenant threads, and a tenant task can move between vCPUs. A host signal or namespace lookup using a carrier PID targets that Linux carrier. The proxy separates the host identity expected by the CLI from the handle identifying the process inside Asterinas. [Carriers and tenant threads](../design/tasks-and-virtual-cpus.md#one-carrier-many-threads)
+A carrier PID cannot provide this process identity: one carrier can run several tenant threads, and a tenant task can move between vCPUs. A host signal or namespace lookup using a carrier PID targets that Linux carrier. The proxy separates the host identity expected by the CLI from the handle identifying the process inside Asterinas. [Carriers and tenant threads](../vostd/tasks-and-virtual-cpus.md#one-carrier-many-threads)
 
 The proxy's PID is the stable host identity written to the pidfile and reported in OCI state. It has its own host process group for manager signaling. The agent retains the corresponding guest identity, whose namespace view is defined by the [PID namespace design](pid-namespaces.md).
 
@@ -173,7 +173,7 @@ The bridge verifies that the process identified by the pidfd is its parent. The 
 
 `bridge: endovisor_fd = open("/dev/endovisor", O_RDWR | O_CLOEXEC)`
 
-The bridge checks `KLET_GET_API_VERSION` and looks up the registered Asterinas image with `KLET_KIND_LIST`. It uses `KLET_KIND_REGISTER` with the host-supplied image when installing the shared kind for the first time. [Endovisor UAPI](../design/the-endovisor-uapi.md)
+The bridge checks `KLET_GET_API_VERSION` and looks up the registered Asterinas image with `KLET_KIND_LIST`. It uses `KLET_KIND_REGISTER` with the host-supplied image when installing the shared kind for the first time. [Endovisor UAPI](../endovisor/the-endovisor-uapi.md)
 
 `bridge: persist_new_instance_key(); enter_sandbox_cgroup(); sandbox_fd = ioctl(endovisor_fd, KLET_CREATE, &create)`
 
@@ -187,7 +187,7 @@ The bridge records a fresh 16-byte random key before requesting any retained san
 
 The bridge supplies the saved key, the process pidfd, and the two peer sockets. The control socket carries lifecycle requests and replies, keepalives, terminal resizes and per-stream output acknowledgements. The data socket carries workload input, output and EOF notifications. The guest sends at most one unacknowledged data frame per output so a slow stdout reader leaves stderr and the control socket usable. The endovisor retains its own references and watches the pidfd. Later CLI invocations can reopen the same sandbox by key even after the proxy or the bridge exits.
 
-**Temporary transport ABI.** Image ABI 9 with the agent-transfer boot requirement exposes the two sockets through the nonblocking `agent_xfer` service. Inside Asterinas, PID 1 uses `/dev/runkl-control` and `/dev/runkl-io`. These endpoints and the two socket fields of `KLET_MANAGE` can be replaced when vsock becomes available. [Kernelet ABI](../design/the-kernelet-abi.md)
+**Temporary transport ABI.** Image ABI 9 with the agent-transfer boot requirement exposes the two sockets through the nonblocking `agent_xfer` service. Inside Asterinas, PID 1 uses `/dev/runkl-control` and `/dev/runkl-io`. These endpoints and the two socket fields of `KLET_MANAGE` can be replaced when vsock becomes available. [Kernelet ABI](../vostd/the-kernelet-abi.md)
 
 `bridge: vcpu_exec_fd = ioctl(sandbox_fd, KLET_GET_VCPU_EXEC_FD, &vcpu_index); carrier_host_pid = fork()`
 
