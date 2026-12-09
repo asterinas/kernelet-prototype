@@ -2124,6 +2124,11 @@ void klet_svc_body(struct klet_svc_args *args)
 		args->ret = (u64)klet_do_vm_protect(c, args->a0, args->a1,
 						    (u32)args->a2);
 		break;
+	case KLET_SVC_VM_UPDATE_BATCH:
+		args->ret = (u64)klet_do_vm_update_batch(
+			c, args->a0, (const struct klet_vm_update *)args->a1,
+			args->a2, args->a3);
+		break;
 	case KLET_SVC_VM_FLUSH:
 		args->ret =
 			(u64)klet_do_vm_flush(c, args->a0, args->a1, args->a2);
@@ -2298,6 +2303,14 @@ static s64 klet_svc_vm_protect(u64 space, u64 va, u32 prot)
 	return (s64)klet_svc_enter(KLET_SVC_VM_PROTECT, space, va, prot);
 }
 
+static s64 klet_svc_vm_update_batch(u64 space,
+				    const struct klet_vm_update *entries,
+				    u64 count, u64 operation)
+{
+	return (s64)klet_svc_enter5(KLET_SVC_VM_UPDATE_BATCH, space,
+				    (u64)entries, count, operation, 0);
+}
+
 static s64 klet_svc_vm_flush(u64 space, u64 va, u64 len)
 {
 	return (s64)klet_svc_enter(KLET_SVC_VM_FLUSH, space, va, len);
@@ -2453,4 +2466,5 @@ const struct klet_services klet_services = {
 	.console_write = klet_svc_console_write,
 	.console_read_byte = klet_svc_console_read_byte,
 	.agent_xfer = klet_svc_agent_xfer,
+	.vm_update_batch = klet_svc_vm_update_batch,
 };
