@@ -415,8 +415,7 @@ $("method").onclick = () =>
 $("run").onchange = loadRun;
 $("search").oninput = drawTables;
 try {
-  const { branch, runs } = await read("index.json");
-  $("branch").textContent = branch;
+  const { runs } = await read("index.json");
   if (!runs.length) notice("No benchmark runs have been published yet.");
   else {
     const selected = new URLSearchParams(location.search).get("run");
