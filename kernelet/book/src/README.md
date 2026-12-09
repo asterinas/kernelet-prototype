@@ -2,15 +2,15 @@
 
 **Building Kernelets on Linux** explains the design and implementation of the **kernelet**: a complete OS kernel that runs *inside* another kernel, and does so *safely*.
 
-The book is organized around an introduction, system design, and the interfaces exposed by the three main components:
+The book's main technical content is organized around three components: endovisor, vOSTD, and runkl. Introduction supplies the motivation and first example; Design supplies the system overview, a reading route across components, and system-wide material.
 
 | Part | What it covers |
 |---|---|
 | [Introduction](introduction/README.md) | Motivation, terminology, and the Hello World kernel |
-| [Design](design/README.md) | The accepted design and implementation, including mechanisms that require several components to cooperate |
-| [Endovisor](endovisor/README.md) | The UAPI exposed to host programs and the host services exposed to vOSTD |
-| [runkl](runkl/README.md) | The command-line interface exposed to users |
-| [vOSTD](vostd/README.md) | The Rust API exposed to kernelet kernel code |
+| [Design](design/README.md) | System overview, reading route, cross-component chapters, evaluation, and proposal history |
+| [Endovisor](endovisor/README.md) | Host-program UAPI, image loading, sandbox and carrier management, and integration with Linux |
+| [runkl](runkl/README.md) | User-space runtime design, CLI and OCI behavior, and configuration of host and guest resources |
+| [vOSTD](vostd/README.md) | Rust API design, implementation and soundness, including the endovisor–vOSTD ABI and supporting host services |
 
 [Design proposals](design/proposals/README.md) live within Design. They develop and review optimizations, alternatives, and new material. A proposal is not a promise about the accepted design or the implementation's behavior. Accepted proposals are incorporated into the relevant chapters and, where applicable, the implementation. Declined or withdrawn proposals remain available with the reasons for the decision.
 
@@ -20,9 +20,11 @@ To build and boot the example kernel, follow [Building and running](https://gith
 
 ## Design explanations and interface specifications
 
-**Design explains how and why the system works:** principles, tradeoffs, implementation mechanisms, and cooperation between components. Its UAPI and ABI chapters explain interface design through selected details and simplified examples; they are not complete specifications.
+**Design explanations describe how and why the system works:** principles, tradeoffs, implementation mechanisms, and cooperation between components. They live with the component whose capability they explain. An end-to-end explanation of a vOSTD API includes the endovisor or Linux mechanisms needed to implement it; shared host mechanisms such as carrier creation and stack switching are described in Endovisor and referenced by their users.
 
-**Endovisor, runkl, and vOSTD define the interfaces each component exposes.** Their API references and specifications state the contract: operations, types, behavior, errors, caller requirements, and compatibility limits, including binary layouts and calling conventions for ABIs. These specifications stand on their own; design chapters provide supporting rationale.
+**Interface specifications independently define the contract.** They state declarations, behavior, errors, caller requirements, ownership and lifetimes, concurrency and blocking rules, and compatibility limits, including binary layouts and calling conventions for ABIs. The endovisor UAPI specification belongs in Endovisor; the endovisor–vOSTD ABI and vOSTD Rust API specifications belong in vOSTD; runkl's CLI and OCI contracts belong in runkl. Each specification has one authoritative home shared by its callers and implementers.
+
+The UAPI and ABI design chapters use selected details and simplified examples; moving them into a component section does not make them complete specifications. Design explanations reference concrete specifications where available. Specifications state required behavior themselves and link to design explanations only for background.
 
 ## Who this is for
 
@@ -48,28 +50,9 @@ A caption under each excerpt names the file it comes from and, for a simplified 
 
 The caption's first word says how the block differs from the file. "Simplified" means that logging, counters, error paths and comments have been cut so that the mechanism fits on the page. "Unchanged" means that the block is copied from the file verbatim.
 
-## The Accepted Design chapters
+## Reading the design
 
-Each chapter uses only what the ones before it have built.
-
-The terminology used below is introduced in [Why a kernel of your own](introduction/why-a-kernel-of-your-own.md#the-words). [The first kernel we will run](introduction/the-first-kernel-we-will-run.md) walks through the hundred-line example kernel used by the design chapters.
-
-4. **System design** introduces the scope and reading order of the design chapters.
-5. **The endovisor UAPI**, its user-space interface, is what a program on the host may ask of the endovisor: the image as a file, the device node and its descriptors, and how user space creates the carriers.
-6. **The kernelet ABI**, its binary interface, is how a kernelet talks to its host from the inside: the tables passed between host and kernelet, the grant, and the first services.
-7. **Carrier hooks and patch overview** adds the two carrier event hooks, where a carrier enters and leaves kernelet code, and lists the rest of the small patch Kernelet applies to Linux.
-8. **Carriers** puts a kernelet on the Linux tasks it runs on.
-9. **Two stacks** is how a kernelet keeps its own stacks on a Linux task.
-10. **Into user mode and back** is the round trip of a system call, after which the hundred-line kernel prints its greeting.
-11. **Tasks and virtual CPUs** gives the kernelet its own tasks and its own scheduler.
-12. **Virtual interrupts** gives it a timer.
-13. **Sharing a processor politely** keeps it from holding a processor against Linux.
-14. **Stopping a kernelet** removes it, even when it will not cooperate.
-15. **Tenant memory on Linux's page tables** puts the tenant's memory in a Linux address space that the kernelet edits only by asking.
-16. **What vOSTD adds on top** is the bookkeeping that keeps that arrangement memory-safe, or *sound*, as introduced in [Why a kernel of your own](introduction/why-a-kernel-of-your-own.md#a-kernel-in-two-layers).
-17. **What it costs** gives the numbers.
-
-Chapters 15 and 16, where the tenant's memory moves onto Linux's page tables without giving up soundness, are the climax; everything before them prepares for them.
+The [system design reading route](design/README.md#reading-route) follows the mechanisms in dependency order across the component directories. Read it after the introductory kernel walkthrough, or use a component's overview to find a particular API or mechanism.
 
 ## Conventions
 

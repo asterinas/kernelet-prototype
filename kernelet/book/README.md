@@ -4,19 +4,19 @@ This directory contains the mdBook source and its tooling. Start reading at
 [How to read this book](src/README.md).
 
 To contribute an idea,
-| `src/introduction/` | Motivation, terminology, and the Hello World kernel |
 read the [proposal guide](src/design/proposals/README.md) and copy the
 [template](src/design/proposals/template.md) into a dated proposal file.
 
 | Path | Contents |
 |---|---|
 | `book.toml` | Book title, build settings, and preprocessors |
-| `src/README.md`, `src/SUMMARY.md` | Introduction and table of contents |
-| `src/design/` | The accepted design and implementation chapters |
+| `src/README.md`, `src/SUMMARY.md` | Reading guide, directory boundaries, and table of contents |
+| `src/introduction/` | Motivation, terminology, and the Hello World kernel |
+| `src/design/` | System overview, reading route, cross-component chapters, and evaluation |
 | `src/design/proposals/` | Proposal guide, template, and dated proposals |
-| `src/endovisor/` | Endovisor UAPI and host-service specifications |
-| `src/runkl/` | Host command reference and specification |
-| `src/vostd/` | vOSTD Rust API reference and specifications |
+| `src/endovisor/` | Host-program UAPI design and specifications, loading, carrier management, and Linux integration |
+| `src/runkl/` | User-space runtime design, CLI and OCI contracts, and resource configuration |
+| `src/vostd/` | Rust API design and soundness, supporting host services, and separate Rust API and endovisor–vOSTD ABI specifications |
 | `assets/` | Styles and diagram rendering scripts |
 | `tools/` | Source checker and browser renderer |
 | `build/` | Generated HTML, ignored by Git |
@@ -27,7 +27,7 @@ Run these commands from this directory:
 make check
 make build
 make serve
-make render PAGE=design/carrier-hooks.html OUT=/tmp/carrier-hooks.png
+make render PAGE=endovisor/carrier-hooks.html OUT=/tmp/carrier-hooks.png
 ```
 
 The build needs `mdbook` and `mdbook-mermaid`; rendering also needs a headless

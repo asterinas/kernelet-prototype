@@ -11,18 +11,9 @@
 # Design
 
 - [System design](design/README.md)
-- [The endovisor UAPI](design/the-endovisor-uapi.md)
-- [The kernelet ABI](design/the-kernelet-abi.md)
-- [Carrier hooks and patch overview](design/carrier-hooks.md)
-- [Carriers](design/carriers.md)
-- [Two stacks](design/two-stacks.md)
-- [Into user mode and back](design/into-user-mode-and-back.md)
-- [Tasks and virtual CPUs](design/tasks-and-virtual-cpus.md)
-- [Virtual interrupts](design/virtual-interrupts.md)
 - [Sharing a processor politely](design/sharing-a-processor-politely.md)
 - [Stopping a kernelet](design/stopping-a-kernelet.md)
 - [Tenant memory on Linux's page tables](design/tenant-memory-on-linux-page-tables.md)
-- [What vOSTD adds on top](design/what-vostd-adds-on-top.md)
 - [What it costs](design/what-it-costs.md)
 
 - [Design proposals](design/proposals/README.md)
@@ -33,7 +24,11 @@
 
 # Endovisor
 
-- [Endovisor interfaces](endovisor/README.md)
+- [Endovisor overview](endovisor/README.md)
+- [The endovisor UAPI](endovisor/the-endovisor-uapi.md)
+- [Carrier hooks and patch overview](endovisor/carrier-hooks.md)
+- [Carriers](endovisor/carriers.md)
+- [Two stacks](endovisor/two-stacks.md)
 
 # runkl
 
@@ -50,4 +45,9 @@
 
 # vOSTD
 
-- [vOSTD API](vostd/README.md)
+- [vOSTD overview](vostd/README.md)
+- [The kernelet ABI](vostd/the-kernelet-abi.md)
+- [Into user mode and back](vostd/into-user-mode-and-back.md)
+- [Tasks and virtual CPUs](vostd/tasks-and-virtual-cpus.md)
+- [Virtual interrupts](vostd/virtual-interrupts.md)
+- [What vOSTD adds on top](vostd/what-vostd-adds-on-top.md)

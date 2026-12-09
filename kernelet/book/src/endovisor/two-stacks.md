@@ -91,7 +91,7 @@ static void klet_coro_prepare(struct klet_carrier *c)
 }
 ```
 
-The first `klet_switch` onto a new stack lands in the kernelet's entry point, through a trampoline. The trampoline moves the carrier pointer from `r12` into the first-argument register and calls `klet_coro_main`, which for virtual CPU 0 is the call to `kernelet_entry` from chapter 6, on a stack the kernelet owns.
+The first `klet_switch` onto a new stack lands in the kernelet's entry point, through a trampoline. The trampoline moves the carrier pointer from `r12` into the first-argument register and calls `klet_coro_main`, which for virtual CPU 0 is the call to `kernelet_entry` from [The kernelet ABI](../vostd/the-kernelet-abi.md), on a stack the kernelet owns.
 
 The endovisor wraps the switch in two functions, one for each direction:
 
@@ -118,7 +118,7 @@ static void klet_leave(struct klet_carrier *c, enum klet_cstate state)
 }
 ```
 
-`klet_enter` is called from exactly two places, the two hooks: the resume hook, which also makes a new carrier's first entry on its way out of the exec (chapter 8), and the syscall hook. Each of those is a frame on the Linux stack, and `klet_switch` parks that frame until the kernelet leaves.
+`klet_enter` is called from exactly two places, the two hooks: the resume hook, which also makes a new carrier's first entry on its way out of the exec ([Carriers](carriers.md)), and the syscall hook. Each of those is a frame on the Linux stack, and `klet_switch` parks that frame until the kernelet leaves.
 
 ## Where the stacks come from
 
@@ -145,7 +145,7 @@ u64 klet_kstack_alloc(struct klet_inst *inst)
 	if (inst->kstack_made >= inst->kstack_max)          /* the pool is bounded: max_tasks + nr_vcpus stacks, from KLET_CREATE */
 		return 0;                                       /* vOSTD turns 0 into an out-of-memory error */
 	inst->kstack_made++;
-	base = __vmalloc(KLET_STACK_SIZE, GFP_KERNEL_ACCOUNT);   /* else grow the pool; charged to the sandbox (chapter 8) */
+	base = __vmalloc(KLET_STACK_SIZE, GFP_KERNEL_ACCOUNT);   /* else grow the pool; charged to the sandbox (Carriers) */
 	k = kzalloc(sizeof(*k), GFP_KERNEL);
 	k->base = base; k->busy = true;
 	list_add_tail(&k->link, &inst->kstack_all);
@@ -226,7 +226,7 @@ The endovisor finds the calling carrier from Linux's `current` task and the hook
 
 The **depth** counter is 1 while a service body runs on the kernelet's behalf, when the carrier may hold Linux's locks. The endovisor's per-processor timer and the sweep that takes a processor back from a stopped sandbox, both built later, read it, with the carrier's state, before touching a carrier's instruction pointer.
 
-Two services do not simply return: `user_run`, which leaves the kernelet stack and does not come back until the next hook brings the carrier in, as the next chapter shows; and `stop`, which uses the stub like any service and then leaves forever.
+Two services do not simply return: `user_run`, which leaves the kernelet stack and does not come back until the next hook brings the carrier in, as [Into user mode and back](../vostd/into-user-mode-and-back.md) shows; and `stop`, which uses the stub like any service and then leaves forever.
 
 <div class="recap">
 

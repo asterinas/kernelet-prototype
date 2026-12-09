@@ -14,13 +14,13 @@ Under `preempt=none`, a kernelet task that computes holds its processor for as l
 
 The remedy is for the watch timer to do what a call to `cond_resched()` would: give the processor up on the kernelet's behalf when Linux wants it. The two forms below exist for the configurations in which Linux does not preempt kernel code; on a Linux that does, Linux reschedules by itself on the way out of the interrupt, and neither has anything left to do.
 
-The first form is the upcall of chapter 12: on its way out, if Linux has set `need_resched` meanwhile, vOSTD calls `vcpu_yield`, which reschedules in Linux. vOSTD notices without calling Linux, by the decrement-and-test of its mirror, under Problem 2; with the mirror off, only the stub below yields. The Linux built for this book is configured for full preemption and booted with `preempt=none` for this test, so it still keeps its preemption count, and it folds `need_resched` into that count (the box under Problem 2).
+The first form is the upcall of [Virtual interrupts](../vostd/virtual-interrupts.md): on its way out, if Linux has set `need_resched` meanwhile, vOSTD calls `vcpu_yield`, which reschedules in Linux. vOSTD notices without calling Linux, by the decrement-and-test of its mirror, under Problem 2; with the mirror off, only the stub below yields. The Linux built for this book is configured for full preemption and booted with `preempt=none` for this test, so it still keeps its preemption count, and it folds `need_resched` into that count (the box under Problem 2).
 
 The second form is a **yield stub** in the endovisor, for when the upcall cannot be taken because the interrupted task's stack has too little room left, or its bound is unknown. The timer points the interrupted frame at the stub by rewriting the frame's instruction pointer, as it does for the upcall.
 
-The stub fits where the upcall does not. The upcall needs 32 KiB left on the stack, 16 KiB for its own frames and 16 KiB reserved for a Linux interrupt on the same stack. The stub needs a few dozen words, the slot it reserves, the sixteen words it pushes and one small C frame, and the reschedule itself runs on the Linux stack. Nothing checks for those few words; running out halts the host on a double fault, as chapter 9 explains.
+The stub fits where the upcall does not. The upcall needs 32 KiB left on the stack, 16 KiB for its own frames and 16 KiB reserved for a Linux interrupt on the same stack. The stub needs a few dozen words, the slot it reserves, the sixteen words it pushes and one small C frame, and the reschedule itself runs on the Linux stack. Nothing checks for those few words; running out halts the host on a double fault, as [Two stacks](../endovisor/two-stacks.md) explains.
 
-The watch callback's non-critical branch becomes the following, which replaces chapter 12's call to `klet_virq_redirect`. `again` is the callback's last lines, which re-arm the timer and return:
+The watch callback's non-critical branch becomes the following, which replaces [Virtual interrupts](../vostd/virtual-interrupts.md)'s call to `klet_virq_redirect`. `again` is the callback's last lines, which re-arm the timer and return:
 
 *Simplified from `endovisor/watch.c`: `klet_watch_fn`.*
 
@@ -148,7 +148,7 @@ The flag is set *after* the increment and cleared *before* the decrement, so tha
 
 **The mirror exists only while kernelet code runs.** A service may sleep. Linux forbids sleeping with the preemption count raised. OSTD holds a preemption guard while it edits a page table, and the service that maps a page under it may have Linux allocate memory. So the service body, on the Linux stack, takes out of Linux's count what the kernelet's guards added, and puts it back on return.
 
-The guest keeps ownership of its spin locks while Linux schedules the carrier. On return it continues the same guest task. This permits a host sleep while a TCP user copy populates a cold page under the socket locks. Sleeping memory services still require virtual interrupts enabled. [Memory-service contract](what-vostd-adds-on-top.md#the-rule-about-sleeping)
+The guest keeps ownership of its spin locks while Linux schedules the carrier. On return it continues the same guest task. This permits a host sleep while a TCP user copy populates a cold page under the socket locks. Sleeping memory services still require virtual interrupts enabled. [Memory-service contract](../vostd/what-vostd-adds-on-top.md#the-rule-about-sleeping)
 
 The endovisor measures the amount itself: it recorded Linux's count when the carrier entered kernelet code, and the excess over that is the kernelet's. It does not ask the kernelet.
 
@@ -195,7 +195,7 @@ The mirror lets a kernelet defer Linux's preemption, so a kernel proper whose lo
 
 The watch timer bounds the deferral at two of its one-millisecond periods when ticks arrive on time, three when one is late, from interrupt context whatever the count. A tick that finds a carrier in kernelet code in a critical section with `need_resched` set notes the time; if the next tick finds the same, and at least a millisecond has passed since the note (`now` is the monotonic clock), it **forces** the yield. A tick that arrives late, because Linux had interrupts off or the machine under the test VM was busy, lengthens the grace, and a second strike that comes less than a millisecond after a late first one is skipped, so the grace can reach three ticks; the second strike is skipped whenever the first strike's callback ran later than the second's, which any jitter can cause.
 
-In the callback, the bound replaces chapter 12's last branch. Before it, a requested firing goes straight to `again`, and so does a tick that finds no `need_resched`, which first drops the note:
+In the callback, the bound replaces [Virtual interrupts](../vostd/virtual-interrupts.md)'s last branch. Before it, a requested firing goes straight to `again`, and so does a tick that finds no `need_resched`, which first drops the note:
 
 *Simplified from `endovisor/watch.c`: `klet_watch_fn`.*
 
@@ -215,7 +215,7 @@ The count of strikes restarts whenever the carrier stops deferring Linux: both s
 
 `make -C poc sched-coop`'s third boot measures the bound. It adds an *overstayer*, a task that holds a preemption guard for about 8 ms at a time (nominally 10). It was forced to yield over a thousand times, and its longest deferral, measured from the first strike, was about 2 ms, against the 4 ms the test allows (measured on the test guest).
 
-Time a kernelet keeps the processor past Linux's wish delays its neighbors but does not shrink their share. Linux accounts the extra run time to the sandbox's control group like any other. `make -C poc sched-fair` boots the sandbox three times, with 1 kernelet task, with 50, and with 50 plus an overstayer, each against one competitor of equal weight in a sibling group on the same two processors, so the competitor's due is one processor. Its share was 0.994 and 0.995 of a processor in the boots without the overstayer; with it, the only boot with forced yields, 0.884 in the last bench and 0.986 and 0.990 in two reruns, a variance the last chapter discusses. The test asserts a spread under 3 % and the last bench failed it (measured on the test guest). What a neighbor can lose is at most the grace, per preemption.
+Time a kernelet keeps the processor past Linux's wish delays its neighbors but does not shrink their share. Linux accounts the extra run time to the sandbox's control group like any other. `make -C poc sched-fair` boots the sandbox three times, with 1 kernelet task, with 50, and with 50 plus an overstayer, each against one competitor of equal weight in a sibling group on the same two processors, so the competitor's due is one processor. Its share was 0.994 and 0.995 of a processor in the boots without the overstayer; with it, the only boot with forced yields, 0.884 in the last bench and 0.986 and 0.990 in two reruns, a variance [What it costs](what-it-costs.md) discusses. The test asserts a spread under 3 % and the last bench failed it (measured on the test guest). What a neighbor can lose is at most the grace, per preemption.
 
 Forced yields are counted and reported in the kernel log only when the endovisor unloads, since a print from the timer would lengthen the very deferrals it reports, so the operator sees after the fact which carriers, by process identifier and virtual CPU, collected them.
 

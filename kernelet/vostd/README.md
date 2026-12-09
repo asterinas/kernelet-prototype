@@ -23,11 +23,11 @@ of entry points the host may call, the boot arguments, and one record per
 virtual CPU. It never calls a Linux symbol. The task layer, the scheduler
 interface, the context switch and the synchronization primitives are real
 OSTD's, ported with as little change as possible; what is virtualized is the
-machine beneath them. The book explains vOSTD in [The kernelet ABI](../book/src/design/the-kernelet-abi.md),
-[Tasks and virtual CPUs](../book/src/design/tasks-and-virtual-cpus.md),
-[Virtual interrupts](../book/src/design/virtual-interrupts.md),
+machine beneath them. The book explains vOSTD in [The kernelet ABI](../book/src/vostd/the-kernelet-abi.md),
+[Tasks and virtual CPUs](../book/src/vostd/tasks-and-virtual-cpus.md),
+[Virtual interrupts](../book/src/vostd/virtual-interrupts.md),
 [Sharing a processor politely](../book/src/design/sharing-a-processor-politely.md),
-and [What vOSTD adds on top](../book/src/design/what-vostd-adds-on-top.md).
+and [What vOSTD adds on top](../book/src/vostd/what-vostd-adds-on-top.md).
 
 ## How it is built
 

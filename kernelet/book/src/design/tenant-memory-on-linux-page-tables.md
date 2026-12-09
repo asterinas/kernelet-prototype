@@ -8,7 +8,7 @@ On a machine, a `VmSpace` is a page table. The kernel proper writes its entries,
 
 Inside Linux, none of that is available. A carrier runs on the page table of its *Linux* address space; the processor walks that table and no other; and only Linux writes it, under its own locks, with its own bookkeeping of what every entry means. vOSTD cannot write a Linux page-table entry, and it cannot make the processor walk a table of its own.
 
-So the design turns the relationship around. **A `VmSpace` is a Linux address space.** Its page table is the tenant process's Linux page table, the one the processor walks; there is no other. vOSTD never writes an entry of it. Every change the kernel proper's cursor makes becomes a **memory service**, in which the endovisor checks what it is asked for against the kernelet's grant and then makes the change with Linux's own functions, under Linux's own locks. vOSTD *reads* the table, through the direct map, as a processor would; that is the next chapter.
+So the design turns the relationship around. **A `VmSpace` is a Linux address space.** Its page table is the tenant process's Linux page table, the one the processor walks; there is no other. vOSTD never writes an entry of it. Every change the kernel proper's cursor makes becomes a **memory service**, in which the endovisor checks what it is asked for against the kernelet's grant and then makes the change with Linux's own functions, under Linux's own locks. vOSTD *reads* the table, through the direct map, as a processor would; that is [What vOSTD adds on top](../vostd/what-vostd-adds-on-top.md).
 
 ```mermaid
 flowchart TB
@@ -18,7 +18,7 @@ flowchart TB
     v -- "service calls:<br/>vm_map · vm_unmap · vm_protect · vm_flush" --> e["endovisor, inside the service:<br/>check the frame against the grant,<br/>then call Linux"]
     e -- "vmf_insert_pfn_prot · zap_vma_ptes ·<br/>apply_to_page_range · flush_tlb_mm_range" --> pt["the tenant process's Linux page table<br/>(the only one)"]
     u["tenant program, user mode"] -- "the processor walks it" --> pt
-    v -. "reads it through the direct map (next chapter)" .-> pt
+    v -. "reads it through the direct map (What vOSTD adds on top)" .-> pt
 ```
 
 That is a stronger position than the one a kernel has on a machine, where a bug in the framework could map any frame into a tenant. Here, no translation reaches the hardware without trusted host code having checked the frame.
@@ -87,7 +87,7 @@ Four choices in this code each close a hole.
 
 ## The address-space switch
 
-A carrier must run in the address space of the process whose thread it carries, and `kernelet_switch_mm()`, the first of the patch's two helpers, is how it changes space. A carrier is born with an empty address space of its own; to run a tenant thread it must run in *that process's* space. Two of the lines above call the helper, and both hooks call it, through `klet_space_adopt` below, before they apply the registers on a trip to user mode in which the virtual CPU has activated a different process than the carrier is in (chapter 11).
+A carrier must run in the address space of the process whose thread it carries, and `kernelet_switch_mm()`, the first of the patch's two helpers, is how it changes space. A carrier is born with an empty address space of its own; to run a tenant thread it must run in *that process's* space. Two of the lines above call the helper, and both hooks call it, through `klet_space_adopt` below, before they apply the registers on a trip to user mode in which the virtual CPU has activated a different process than the carrier is in ([Tasks and virtual CPUs](../vostd/tasks-and-virtual-cpus.md)).
 
 <div class="background">
 
@@ -152,7 +152,7 @@ int klet_space_adopt(struct klet_carrier *c, u64 id)       /* called by both hoo
 }
 ```
 
-Every carrier holds one reference on the space it is in, which the endovisor drops when the carrier leaves it and Linux when the carrier exits; the endovisor holds one more on every live space, from `vm_create` to `vm_destroy`. That second reference is what pins the page tables for the next chapter's lockless reads.
+Every carrier holds one reference on the space it is in, which the endovisor drops when the carrier leaves it and Linux when the carrier exits; the endovisor holds one more on every live space, from `vm_create` to `vm_destroy`. That second reference is what pins the page tables for [What vOSTD adds on top](../vostd/what-vostd-adds-on-top.md)'s lockless reads.
 
 ## The four edits
 
@@ -166,7 +166,7 @@ Everything the kernel proper's cursor does to a space is one of four services. E
 static int klet_prot_to_pgprot(u32 prot, pgprot_t *out)
 {
 	unsigned long vm_flags = VM_SHARED | VM_READ;
-	if (!(prot & KLET_PROT_READ)) return -KLET_INVALID;     /* a page without read permission has no entry: next chapter */
+	if (!(prot & KLET_PROT_READ)) return -KLET_INVALID;     /* a page without read permission has no entry: What vOSTD adds on top */
 	if (prot & KLET_PROT_WRITE) vm_flags |= VM_WRITE;
 	if (prot & KLET_PROT_EXEC)  vm_flags |= VM_EXEC;
 	*out = vm_get_page_prot(vm_flags);                         /* Linux's own idea of a user page with these rights */
@@ -198,7 +198,7 @@ s64 klet_do_vm_map(struct klet_carrier *c, u64 id, u64 va, u64 paddr, u32 prot)
 }
 ```
 
-`vmf_insert_pfn_prot()` may sleep, when a page-table page must be allocated; the next chapter says why that is allowed although the kernel proper calls `map` under a preemption guard.
+`vmf_insert_pfn_prot()` may sleep, when a page-table page must be allocated; [What vOSTD adds on top](../vostd/what-vostd-adds-on-top.md) says why that is allowed although the kernel proper calls `map` under a preemption guard.
 
 **`vm_unmap(space, va, len)`** clips the range to the area and calls `zap_vma_ptes()`, which clears every present entry and **flushes the TLB** before it returns, through Linux's own gather-and-finish. It reports no count; the number of pages that were mapped is vOSTD's own, from a walk it makes before the call.
 
@@ -227,7 +227,7 @@ The rewrite is one store, so a lockless reader on another virtual CPU never sees
 
 Two more services complete the set.
 
-**`vm_activate(space)`** only records the space in the virtual CPU's record, where the hooks of chapter 10 find it, and never sleeps, because a full kernel proper, such as Asterinas's, calls `activate` from the handler it runs right after a task switch, with interrupts off, and vOSTD must allow for that.
+**`vm_activate(space)`** only records the space in the virtual CPU's record, where the hooks of [Into user mode and back](../vostd/into-user-mode-and-back.md) find it, and never sleeps, because a full kernel proper, such as Asterinas's, calls `activate` from the handler it runs right after a task switch, with interrupts off, and vOSTD must allow for that.
 
 **`vm_destroy(space)`** clears the whole area, waits for calls in flight, and drops the endovisor's reference on the address space.
 
@@ -255,7 +255,7 @@ static vm_fault_t klet_space_report(struct vm_fault *vmf, bool mkwrite)
 }
 ```
 
-The handler cannot run the kernel proper where it stands, inside Linux's fault path with Linux's lock held. So it records the fault, flags the carrier, and tells Linux the fault is handled. Linux heads back to user mode to retry the instruction, passes through the exit loop, and the resume hook of chapter 10 enters the kernelet with `user_run` returning an exception. The kernel proper's own fault handler runs as a normal task, free to sleep, maps the page with its ordinary cursor, which is a `vm_map`, and calls `execute` again. The retried instruction finds the entry where the processor looks and does not fault a second time.
+The handler cannot run the kernel proper where it stands, inside Linux's fault path with Linux's lock held. So it records the fault, flags the carrier, and tells Linux the fault is handled. Linux heads back to user mode to retry the instruction, passes through the exit loop, and the resume hook of [Into user mode and back](../vostd/into-user-mode-and-back.md) enters the kernelet with `user_run` returning an exception. The kernel proper's own fault handler runs as a normal task, free to sleep, maps the page with its ordinary cursor, which is a `vm_map`, and calls `execute` again. The retried instruction finds the entry where the processor looks and does not fault a second time.
 
 ```mermaid
 sequenceDiagram
@@ -276,7 +276,7 @@ sequenceDiagram
     L->>U: retry, no fault
 ```
 
-One case never reaches the handler. An instruction fetch from a *present* entry marked no-execute raises `SIGSEGV` inside Linux directly (short of protection keys, which the design never sets, a present x86-64 entry cannot forbid a read), and the resume hook turns that signal into an exception as it does for any other (chapter 10).
+One case never reaches the handler. An instruction fetch from a *present* entry marked no-execute raises `SIGSEGV` inside Linux directly (short of protection keys, which the design never sets, a present x86-64 entry cannot forbid a read), and the resume hook turns that signal into an exception as it does for any other ([Into user mode and back](../vostd/into-user-mode-and-back.md)).
 
 A fault from Linux's own kernel-mode access to tenant memory is failed, never reported, because no return to user mode would deliver it. Linux itself sometimes reads a task's user memory from kernel mode, for instance on a 32-bit system-call entry. A handler that reported such a fault and waited for the return to user mode would wait forever, since the access is not in user mode; failing it cleanly lets Linux's own error handling turn it into `-EFAULT`, which that code is written to expect.
 
@@ -286,14 +286,14 @@ A fault from Linux's own kernel-mode access to tenant memory is failed, never re
 |---|---|---|
 | `VmSpace::new()` | `vm_create` | an address space, a file, the area; publishes the table's root |
 | `cursor.map(frame, prop)` | `vm_map`; the frame's reference passes to the entry | grant check, `vmf_insert_pfn_prot()` |
-| `cursor.unmap(len)` | reads the entries first (next chapter); `vm_unmap` | `zap_vma_ptes()`, which flushes |
+| `cursor.unmap(len)` | reads the entries first ([What vOSTD adds on top](../vostd/what-vostd-adds-on-top.md)); `vm_unmap` | `zap_vma_ptes()`, which flushes |
 | `cursor.protect_next(len, op)` | `vm_protect` for the one page, if the bits changed | `apply_to_page_range()` with `pte_modify()`; no flush |
 | `flusher.dispatch_tlb_flush()` | `vm_flush` per range | `flush_tlb_mm_range()` |
 | `vm_space.activate()` | `vm_activate` | records it; the carrier adopts the space at the next `user_run` |
 | a tenant page fault | nothing until `user_run` returns | `fault` or `pfn_mkwrite` records and returns |
-| the space is dropped | `vm_destroy`, later (next chapter) | zap everything, drop the reference |
+| the space is dropped | `vm_destroy`, later ([What vOSTD adds on top](../vostd/what-vostd-adds-on-top.md)) | zap everything, drop the reference |
 
-`make -C poc probe` shows the fault path: the probe kernel maps only its program's text, the program stores to an unmapped address, and the log shows one Linux fault, the kernel proper's handler mapping a fresh frame, and the program reading its data back. `make -C poc mem-func`, `mem-r2`, `mem-conc` and `mem-pressure` run the tests of the next chapter over the four edits.
+`make -C poc probe` shows the fault path: the probe kernel maps only its program's text, the program stores to an unmapped address, and the log shows one Linux fault, the kernel proper's handler mapping a fresh frame, and the program reading its data back. `make -C poc mem-func`, `mem-r2`, `mem-conc` and `mem-pressure` run the tests of [What vOSTD adds on top](../vostd/what-vostd-adds-on-top.md) over the four edits.
 
 <div class="recap">
 
