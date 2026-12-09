@@ -150,21 +150,15 @@ test-runkl-workflow: test-runkl-kernel-cache test-runkl-image-cache test-runkl-w
 
 # --- the Linux patch (the carrier hooks)---------------------------------
 
-# Idempotent: a successful reverse dry-run means the patch is already in. The
-# stamp makes it run once per change of the patch, not once per target.
+# Replay changed series against recorded patch contents before publishing them.
+# The stamp avoids replaying an unchanged series for each target.
 PATCH_STAMP := $(LINUX_DIR)/.carrier-hooks-patch
 
 patch: $(PATCH_STAMP)
 
-$(PATCH_STAMP): $(PATCH) $(LINUX_DIR)/Makefile
-	@cd $(LINUX_DIR) && \
-	 for patch_file in $(PATCH); do \
-	 if patch -p1 -R --dry-run --silent --force < "$$patch_file" >/dev/null 2>&1; then \
-	   echo "patch: $$patch_file already applied"; \
-	 else \
-	   patch -p1 --force --silent < "$$patch_file" && echo "patch: $$patch_file applied" || exit 1; \
-	 fi; done
-	@touch $@
+$(PATCH_STAMP): $(PATCH) $(CURDIR)/linux/patches linux/apply-patches.py $(LINUX_DIR)/Makefile
+	python3 linux/apply-patches.py --tree "$(LINUX_DIR)" \
+	  --patches "$(CURDIR)/linux/patches" --stamp "$@"
 
 # --- kernel -------------------------------------------------------------
 
@@ -223,7 +217,10 @@ config: $(CONFIG)
 # tree's Module.symvers, and without that modpost cannot resolve even
 # _printk for an out-of-tree module.
 .PHONY: linux-build cache-linux check-linux-config
-.PHONY: test-linux-cache
+.PHONY: test-linux-cache test-linux-patches
+test-linux-patches:
+	python3 -B linux/test-patches.py
+
 test-linux-cache: check-linux-config
 	python3 -B linux/test-cache.py
 
@@ -296,7 +293,13 @@ $(CRATES_STAMP): $(CRATES_LOCK)
 	@mkdir -p $(BUILD) && touch $@
 
 CLANG_FORMAT ?= clang-format
-.PHONY: check-format check-rust-format check-c-format clippy
+.PHONY: format check-format check-rust-format check-c-format clippy
+format: SHELL := /bin/bash
+format: .SHELLFLAGS := -eo pipefail -c
+format:
+	$(CARGO) fmt --all
+	git ls-files -z -- '*.c' '*.h' | xargs -0 -r $(CLANG_FORMAT) -i
+
 check-format: check-rust-format check-c-format
 
 check-rust-format:
@@ -308,8 +311,18 @@ check-c-format:
 	git ls-files -z -- '*.c' '*.h' | xargs -0 -r $(CLANG_FORMAT) --dry-run --Werror
 
 ifndef POC_BUILD
-clippy:
+.PHONY: clippy-poc clippy-asterinas
+clippy: clippy-poc clippy-asterinas
+
+clippy-poc:
 	$(MAKE) -C poc clippy
+
+clippy-asterinas: $(CRATES_STAMP)
+	cd $(CURDIR) && CARGO_TARGET_DIR=$(CARGO_DIR) RUSTFLAGS="$(KLET_RUSTFLAGS)" \
+	  OSTD_TASK_STACK_SIZE_IN_PAGES=$(KLET_STACK_PAGES) \
+	  $(CARGO) clippy --locked --offline --release --manifest-path ../Cargo.toml \
+	    --no-default-features --features kernelet -p aster-core \
+	    --target $(RUST_TARGET) $(KLET_BUILD_STD) --no-deps -- -D warnings
 endif
 
 # vOSTD and the kernel proper form one self-contained PIE (`ET_DYN`) image.
