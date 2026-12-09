@@ -16,6 +16,24 @@
  */
 
 #include <linux/linkage.h>
+#include <asm/nospec-branch.h>
+
+// Calls a Rust image entry with a SysV-aligned stack and restores the C stack.
+// Linux C callers may use 8-byte stack alignment. Rust requires 16-byte alignment
+// immediately before CALL, independently of the C function's generated prologue.
+// Arguments: entry in RDI, argument zero in RSI, argument one in RDX.
+SYM_FUNC_START(klet_call_guest)
+	pushq	%rbp
+	movq	%rsp, %rbp
+	andq	$-16, %rsp
+	movq	%rdi, %rax
+	movq	%rsi, %rdi
+	movq	%rdx, %rsi
+	CALL_NOSPEC rax
+	movq	%rbp, %rsp
+	popq	%rbp
+	RET
+SYM_FUNC_END(klet_call_guest)
 
 /* void klet_switch(void **save_sp, void *new_sp) */
 SYM_FUNC_START(klet_switch)

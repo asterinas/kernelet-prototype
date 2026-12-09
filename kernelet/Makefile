@@ -65,6 +65,9 @@ ifeq ($(RELEASE_LTO),1)
 IMAGE_PROFILE := release-lto
 endif
 IMAGE_BUILD_ARGS := --manifest-path ../Cargo.toml --no-default-features --features kernelet --crate-type staticlib
+ifeq ($(SYNC_BENCH),1)
+IMAGE_BUILD_ARGS += --features sync-bench
+endif
 else ifndef POC_BUILD
 $(error use make -C poc for teaching kernels)
 endif
@@ -404,13 +407,20 @@ ASTER_SRC := test/integration/guest
 ASTER_FIXTURES := $(BUILD)/aster-guest
 ASTER_GUEST_CC ?= $(or $(shell command -v musl-gcc 2>/dev/null),$(firstword $(wildcard /nix/store/*-musl-*/bin/musl-gcc)),$(CC))
 ASTER_BUSYBOX ?=
+.PHONY: responsiveness-bench
+responsiveness-bench: $(BUILD)/benchmark/mprotect
+
+$(BUILD)/benchmark/mprotect: test/benchmark/responsiveness/mprotect.c
+	mkdir -p $(@D)
+	$(ASTER_GUEST_CC) -std=gnu11 -static -no-pie -O2 -s -Wall -Wextra -pthread $< -o $@
+
 ASTER_STAGE := $(BUILD)/stage-aster-test
 ASTER_SERIAL := $(BUILD)/serial-asterinas.log
-ASTER_BINS := $(addprefix $(ASTER_FIXTURES)/,init server foreground local-services)
+ASTER_BINS := $(addprefix $(ASTER_FIXTURES)/,init server foreground local-services local-state syscall-state)
 
 $(ASTER_FIXTURES)/%: $(ASTER_SRC)/%.c $(ASTER_SRC)/test.h
 	mkdir -p $(ASTER_FIXTURES)
-	$(ASTER_GUEST_CC) -std=gnu11 -static -no-pie -Os -s -Wall -Wextra $< -o $@
+	$(ASTER_GUEST_CC) -std=gnu11 -static -no-pie -Os -s -Wall -Wextra -pthread $< -o $@
 
 $(ASTER_FIXTURES)/init: test/integration/fixture.h
 
@@ -429,6 +439,8 @@ asterinas-archives: $(ASTER_BINS) $(GEN_INIT_CPIO)
 	    'file /bin/server $(ASTER_FIXTURES)/server 0755 0 0' \
 	    'file /bin/foreground $(ASTER_FIXTURES)/foreground 0755 0 0' \
 	    'file /bin/local-services $(ASTER_FIXTURES)/local-services 0755 0 0' \
+	    'file /bin/local-state $(ASTER_FIXTURES)/local-state 0755 0 0' \
+	    'file /bin/syscall-state $(ASTER_FIXTURES)/syscall-state 0755 0 0' \
 	    'file /bin/busybox $${busybox} 0755 0 0' \
 	    "file /marker $(ASTER_FIXTURES)/$$marker.marker 0444 0 0" > "$(ASTER_FIXTURES)/$$marker.list"; \
 	  $(GEN_INIT_CPIO) "$(ASTER_FIXTURES)/$$marker.list" > "$(ASTER_FIXTURES)/$$marker.cpio"; \
@@ -440,6 +452,7 @@ stage-asterinas: endovisor-module asterinas-archives $(BUILD)/run-asterinas
 	cp $(ENDOVISOR_KO) $(ASTER_STAGE)/modules/
 	printf '%s\n' endovisor.ko > $(ASTER_STAGE)/modules/order
 	cp $(BUILD)/asterinas.image $(ASTER_STAGE)/asterinas.image
+	python3 test/integration/prepare-local-images.py $(ASTER_STAGE)/asterinas.image $(ASTER_STAGE)
 	cp $(ASTER_FIXTURES)/one.cpio $(ASTER_STAGE)/
 	gzip -N -c $(ASTER_FIXTURES)/two.cpio > $(ASTER_STAGE)/two.cpio.gz
 	cp $(BUILD)/run-asterinas $(ASTER_STAGE)/tests/10-asterinas
@@ -449,7 +462,7 @@ asterinas-test:
 	CARGO="$(CARGO)" test/integration/check-asterinas-backends.sh
 	$(MAKE) run QEMU_CPU="$(QEMU_CPU),+invtsc" STAGE=$(ASTER_STAGE) SERIAL=$(ASTER_SERIAL) \
 	  INITRAMFS=$(BUILD)/aster-host.cpio.gz INITRAMFS_LIST=$(BUILD)/aster-host.list \
-	  INITRAMFS_FILES='init modules/endovisor.ko modules/order asterinas.image one.cpio two.cpio.gz tests/10-asterinas' \
+	  INITRAMFS_FILES='init modules/endovisor.ko modules/order asterinas.image one.cpio two.cpio.gz tests/10-asterinas local-unaligned.image local-reversed.image local-text.image' \
 	  TIMEOUT=$(call boot_timeout,240)
 	@grep -Exq '(\[[[:space:]]*[0-9]+\.[0-9]+\] )?ASTER-TEST: PASS Asterinas workloads on 1 and 2 vCPUs, isolation and teardown[[:space:]]?' $(ASTER_SERIAL)
 	@grep -Exq '(\[[[:space:]]*[0-9]+\.[0-9]+\] )?INIT: /tests/10-asterinas exited 0[[:space:]]?' $(ASTER_SERIAL)

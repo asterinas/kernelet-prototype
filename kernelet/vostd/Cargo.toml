@@ -16,6 +16,8 @@ name = "ostd"
 path = "src/lib.rs"
 
 [features]
+cpu-local-test = []
+cpu-local-bench = ["cpu-local-test"]
 require-stable-tsc = []
 
 [dependencies]

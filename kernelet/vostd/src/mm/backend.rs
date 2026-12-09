@@ -11,7 +11,7 @@
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use super::{Paddr, Vaddr};
-use crate::{abi, abi::svc, sync::r2};
+use crate::{abi, abi::svc, sync::execution_requirements};
 
 /// `vm_map` cannot fail on the tree (`vm_space.rs:365`): a page-table page
 /// that cannot be allocated is a kernel panic there, and here it ends the
@@ -38,7 +38,7 @@ fn map_failed(va: Vaddr, paddr: Paddr, err: i64) -> ! {
 #[inline]
 #[track_caller]
 fn sleeping(name: &str) {
-    r2::assert_irqs_enabled(name);
+    execution_requirements::assert_irqs_enabled(name);
     crate::mm::vm_space::retire::drain_if_safe();
 }
 

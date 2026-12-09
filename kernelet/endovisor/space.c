@@ -364,6 +364,10 @@ s64 klet_do_vm_create(struct klet_carrier *c)
 	struct mm_struct *mm;
 	struct file *file;
 	unsigned int i;
+	unsigned long area_start = 0, area_end = 0;
+	u64 root = 0;
+	const char *mm_owner = "n/a";
+	bool log_creation;
 	int err;
 
 	mutex_lock(&inst->spaces_lock);
@@ -404,7 +408,7 @@ s64 klet_do_vm_create(struct klet_carrier *c)
 
 	sp->inst = inst;
 	sp->id = i + 1;
-	sp->mm = mm;
+	WRITE_ONCE(sp->mm, mm);
 	sp->file = file;
 	sp->dying = false;
 	sp->rec = &inst->space_recs[i];
@@ -416,7 +420,7 @@ s64 klet_do_vm_create(struct klet_carrier *c)
 		pr_err("kernelet: vm_create: cannot make the area: %d\n", err);
 		fput(file);
 		mmput(mm);
-		sp->mm = NULL;
+		WRITE_ONCE(sp->mm, NULL);
 		sp->file = NULL;
 		mutex_unlock(&inst->spaces_lock);
 		return -KLET_NOMEM;
@@ -434,18 +438,23 @@ s64 klet_do_vm_create(struct klet_carrier *c)
 	atomic_set(&sp->users, 1); /* the space's own reference */
 	smp_store_release(&sp->live, true);
 	KSTAT_INC(inst, spaces);
+	// Destruction may drop the last `mm` reference as soon as we unlock.
+	// Snapshot the diagnostic under the lock and print only owned values.
+	log_creation = atomic64_read(&inst->mem_stats->spaces) <= 4;
+	if (log_creation) {
+		root = READ_ONCE(sp->rec->root_paddr);
+		area_start = sp->start;
+		area_end = sp->end;
+#ifdef CONFIG_MEMCG
+		mm_owner = READ_ONCE(mm->owner) ? "a task" : "none";
+#endif
+	}
 	mutex_unlock(&inst->spaces_lock);
 
-	if (atomic64_read(&inst->mem_stats->spaces) <= 4)
+	if (log_creation)
 		pr_info("kernelet: space %u created: root %#llx, area [%#lx, %#lx), its own inode, mm owner %s\n",
-			sp->id, sp->rec->root_paddr, sp->start, sp->end,
-#ifdef CONFIG_MEMCG
-			READ_ONCE(mm->owner) ? "a task" : "none"
-#else
-			"n/a"
-#endif
-		);
-	return sp->id;
+			i + 1, root, area_start, area_end, mm_owner);
+	return i + 1;
 }
 
 /*
@@ -492,8 +501,9 @@ static void klet_space_teardown(struct klet_inst *inst, struct klet_space *sp)
 	for (i = 0; i < inst->nr_vcpus; i++) {
 		struct klet_carrier *v = inst->vcpus[i];
 
-		if (v && READ_ONCE(v->vrec.space) == sp->id)
-			WRITE_ONCE(v->vrec.space, 0);
+		// Do not erase an activation of a different space racing this teardown.
+		if (v)
+			cmpxchg(&v->vrec->space, (u64)sp->id, 0);
 	}
 	spin_unlock(&inst->lock);
 
@@ -501,7 +511,7 @@ static void klet_space_teardown(struct klet_inst *inst, struct klet_space *sp)
 		klet_space_zap_all(sp);
 
 	WRITE_ONCE(sp->rec->root_paddr, 0);
-	sp->mm = NULL;
+	WRITE_ONCE(sp->mm, NULL);
 	sp->file = NULL;
 	/*
 	 * The endovisor's reference. A carrier that still has this mm adopted keeps
@@ -536,15 +546,17 @@ s64 klet_do_vm_destroy(struct klet_carrier *c, u64 id)
  * handler, with interrupts off. */
 s64 klet_do_vm_activate(struct klet_carrier *c, u64 id)
 {
-	struct klet_space *sp;
+	struct klet_space *sp = NULL;
 
 	if (id != 0) {
 		sp = klet_space_get(c->inst, id);
 		if (!sp)
 			return -KLET_INVALID;
-		klet_space_put(sp);
 	}
-	WRITE_ONCE(c->vrec.space, id);
+	// Teardown must wait until this publication before clearing the record.
+	WRITE_ONCE(c->vrec->space, id);
+	if (sp)
+		klet_space_put(sp);
 	return 0;
 }
 
@@ -630,6 +642,18 @@ int klet_space_adopt(struct klet_carrier *c, u64 id)
 
 	if (id == 0)
 		return 0; /* no space activated: nothing to adopt */
+	if (id > c->inst->nr_spaces)
+		return -ENOENT;
+	sp = &c->inst->spaces[id - 1];
+	// The slot array lives until all carriers have exited.
+	// An already adopted `mm` is pinned by this task's own `mm_users` reference,
+	// so a destroyed and reused slot cannot have the same `mm` pointer.
+	// No slot payload is dereferenced after this check.
+	// Destruction may revoke the mapping after either this check or the
+	// slow path's final put; neither path pins mappings through user execution.
+	if (current->mm && smp_load_acquire(&sp->live) &&
+	    READ_ONCE(sp->mm) == current->mm)
+		return 0;
 	sp = klet_space_get(c->inst, id);
 	if (!sp)
 		return -ENOENT;
@@ -907,7 +931,7 @@ s64 klet_do_vm_wait(struct klet_carrier *c, u64 id, u32 stripe, u64 expected)
 	struct klet_space *sp;
 	unsigned long flags;
 
-	if (READ_ONCE(c->vrec.irq_off))
+	if (READ_ONCE(c->vrec->irq_off))
 		return -KLET_STATE; /* the sleeping contract */
 	if (stripe >= KLET_SPACE_LOCK_WORDS)
 		return -KLET_INVALID;

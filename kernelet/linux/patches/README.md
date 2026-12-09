@@ -1,7 +1,7 @@
 # patches: the carrier hooks
 
-`0001-carrier-hooks.patch` is the whole change to Linux v6.12 that a kernelet
-needs; everything else is the endovisor module. It adds, behind
+`0001-carrier-hooks.patch` supplies the base carrier support for Linux v6.12.
+It adds, behind
 `CONFIG_KERNELET`:
 
 - a `carrier_hooks` pointer in `struct task_struct` and a syscall-work bit, which
@@ -60,3 +60,24 @@ tree that has an older version of the patch applied is not brought up to
 date by `make patch`: the reverse dry run of the new patch fails and the
 forward one finds most of it applied already. Apply the difference by hand
 (the PIE permission-export changes were applied so) or start from a pristine tree.
+
+
+## Experimental follow-up patches
+
+`0002-carrier-user-gs.patch` preserves the guest's user GS state at carrier
+entry boundaries. `0003-allocation-try-scope.patch` adds a nested task allocation
+scope for a first heap attempt: page allocation and memcg charging inherit
+`!__GFP_DIRECT_RECLAIM` and `__GFP_NOMEMALLOC`. Existing `__GFP_ACCOUNT` and
+background reclaim flags are preserved. It may still sleep on kernel locks.
+The caller must audit the scope to exclude `__GFP_NOFAIL`, `PF_MEMALLOC`, and
+fork, then restore the saved scope on the same task on every exit. The scope
+does not change other tasks' policies and does not prevent them initiating OOM.
+The endovisor uses it only around its first heap allocation attempt, including
+payload and bookkeeping; final allocation keeps the normal policy.
+
+`0004-gs-local-window.patch` is an experimental Linux GS alias reservation.
+It preserves the fixed canary offset, reserves 1 MiB plus one record page at
+GS offset 4096, and forces the page first-chunk allocator under CONFIG_KERNELET.
+The endovisor maps only its active backing pages and restores the original PTEs
+at every carrier switch-out. The full reservation still consumes placeholder
+physical pages per possible Linux CPU. This prototype is not yet validated.

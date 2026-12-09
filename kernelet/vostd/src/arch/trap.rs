@@ -36,7 +36,7 @@ impl RawUserContext {
         // There is nothing to save around the call: what the carrier carries is
         // a virtual CPU, and the current OSTD task of that vCPU is OSTD's own
         // per-CPU state, which the carrier keeps across a trip to user mode.
-        crate::sync::r2::assert_no_spin_lock("user_run");
+        crate::task::atomic_mode::assert_user_entry();
         // SAFETY: the service is given a valid context to read and write.
         unsafe { (crate::abi::svc().user_run)(self) }
     }

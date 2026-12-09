@@ -16,7 +16,7 @@ use ostd::{
         AtomicCpuId, Task,
         scheduler::{
             EnqueueFlags, LocalRunQueue, Scheduler, UpdateFlags, enable_preemption_on_cpu,
-            info::CommonSchedInfo, inject_scheduler,
+            info::CommonSchedInfo,
         },
     },
     util::id_set::Id,
@@ -48,7 +48,12 @@ pub(crate) fn init() {
     let scheduler = Box::leak(Box::new(ClassScheduler::new()));
 
     // Inject the scheduler into the ostd for actual scheduling work.
-    inject_scheduler(scheduler);
+    #[cfg(not(feature = "kernelet"))]
+    ostd::task::scheduler::inject_scheduler(scheduler);
+    #[cfg(feature = "kernelet")]
+    ostd::task::scheduler::inject_scheduler_with_rcu_factory(scheduler, |entry_fn| {
+        crate::thread::kernel_thread::ThreadOptions::new(move || entry_fn()).build()
+    });
 
     // Set the scheduler into the system for statistics.
     // We set this after injecting the scheduler into ostd,

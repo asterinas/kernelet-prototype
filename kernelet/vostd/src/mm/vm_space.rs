@@ -812,10 +812,9 @@ pub(crate) mod retire {
     /// context, no guard, no spin lock, interrupts on, not in an upcall.
     fn safe() -> bool {
         crate::vcpu::is_up()
-            && !crate::vcpu::in_upcall()
+            && !crate::vcpu::in_synchronous_virq_delivery()
             && crate::task::preempt::cpu_local::get_guard_count() == 0
             && !crate::task::preempt::cpu_local::irq_is_off()
-            && crate::sync::r2::held() == 0
     }
 
     /// Drains the list if this is a point where sleeping is allowed, and no

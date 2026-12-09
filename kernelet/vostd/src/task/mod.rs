@@ -57,6 +57,8 @@ pub struct Task {
 
     ctx: SyncUnsafeCell<TaskContext>,
     kstack: KernelStack,
+    /// Owns suspended asynchronous frames, including across vCPU migration.
+    irq_stack: KernelStack,
 
     /// Whether this task has been switched to on a virtual CPU.
     ///
@@ -193,6 +195,7 @@ impl TaskOptions {
         }
 
         let kstack = KernelStack::new_with_guard_page()?;
+        let irq_stack = KernelStack::new_with_guard_page()?;
 
         let mut ctx = TaskContext::new();
         ctx.set_instruction_pointer(
@@ -209,6 +212,7 @@ impl TaskOptions {
             local_data: ForceSync::new(self.local_data.unwrap_or_else(|| Box::new(()))),
             ctx: SyncUnsafeCell::new(ctx),
             kstack,
+            irq_stack,
             switched_to_cpu: AtomicBool::new(false),
             started: AtomicBool::new(false),
             schedule_info: TaskScheduleInfo {
@@ -301,3 +305,11 @@ pub(crate) trait TaskContextApi {
     /// Sets the stack pointer.
     fn set_stack_pointer(&mut self, sp: usize);
 }
+
+#[cfg(feature = "cpu-local-test")]
+mod irq_stack_test;
+#[cfg(feature = "cpu-local-test")]
+pub use irq_stack_test::test_low_stack_busy;
+
+#[cfg(feature = "cpu-local-test")]
+pub(crate) mod irq_migration_test;

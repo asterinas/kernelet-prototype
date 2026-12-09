@@ -1,3 +1,11 @@
 # vOSTD mm
 
-The memory subsystem implements guest address spaces, page tables, faults and access to memory through the host backend.
+The memory subsystem implements guest address spaces, page tables, faults and access through the host backend.
+
+`heap.rs` caches up to 32 blocks in each power-of-two size class from 16 to 1024 bytes per vCPU. Backing size and alignment equal the class size, including during early boot. Larger or more strongly aligned requests bypass the cache. A freed block may enter the current vCPU's cache regardless of its allocation CPU. Retained free payload is bounded by 65,024 bytes per vCPU; host bookkeeping and rounding of live allocations cost additional memory. Cached blocks remain charged to the sandbox.
+
+Cache accesses use a short ordinary IRQ mask and a busy token. No mutable cache borrow crosses a host call. Reclamation detaches a bounded snapshot, then synchronously batch-frees its blocks while retaining the busy token and ordinary IRQ mask. Completion is published only after host frees finish. No live allocation changes ownership. Other vCPUs' caches are accessed by their owners, never by a remote borrower.
+
+A cache miss first uses `mem_alloc_try`, whose host allocation scope avoids initiating direct reclaim or OOM, including nested heap-table and vmalloc page-table allocation. Failure drains the local cache, requests snapshots from other initialized vCPUs, and waits for their completion tickets. The waiter services incoming maintenance work between waits. If any request is rejected or its owner exits, allocation fails; otherwise one final allocation uses normal host policy even if no cached blocks were available. This permits host reclaim when it is needed, without claiming a wall-clock completion bound.
+
+The independent maintenance entry can reclaim free backing while ordinary guest IRQs are masked, provided cache-busy and stack-ownership checks permit entry. It never schedules guest tasks or invokes general handlers, and preserves the interrupted ordinary IRQ state. Its dedicated stack avoids borrowing the interrupted task's remaining stack headroom. Lifetime, pressure and return-tail interleavings remain important correctness obligations beyond ordinary CI.
