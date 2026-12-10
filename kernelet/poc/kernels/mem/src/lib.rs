@@ -62,8 +62,8 @@ use ostd::{
     klet::{self, MemStats},
     mm::{
         tlb::TlbFlushOp, CachePolicy, CursorMut, FallibleVmRead, FallibleVmWrite,
-        FrameAllocOptions, HasPaddr, PageFlags, PageProperty, UFrame, Vaddr, VmIo, VmQueriedItem,
-        VmReader, VmSpace, VmWriter, PAGE_SIZE,
+        FrameAllocOptions, HasPaddr, Paddr, PageFlags, PageProperty, UFrame, Vaddr, VmIo,
+        VmQueriedItem, VmReader, VmSpace, VmWriter, PAGE_SIZE,
     },
     power::{poweroff, ExitCode},
     prelude::*,
@@ -768,8 +768,61 @@ fn check_lazy_copy(space: &Arc<VmSpace>) {
     );
 }
 
+/// Keeps frame metadata alive through segment, borrowed and erased handles.
+fn check_frame_ownership() {
+    struct PageTag {
+        paddr: Paddr,
+        drops: Arc<AtomicUsize>,
+    }
+
+    ostd::impl_untyped_frame_meta_for!(PageTag);
+
+    impl Drop for PageTag {
+        fn drop(&mut self) {
+            self.drops.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let before = stats().frames_in_use;
+    let drops = Arc::new(AtomicUsize::new(0));
+    let mut segment = FrameAllocOptions::new()
+        .alloc_segment_with(3, |paddr| PageTag {
+            paddr,
+            drops: drops.clone(),
+        })
+        .unwrap();
+    let first_addr = segment.paddr();
+    let sibling = segment.clone();
+    let first = segment.next().unwrap();
+    assert_eq!(first.paddr(), first_addr);
+    assert_eq!(first.meta().paddr, first_addr);
+    assert_eq!(first.reference_count(), 2);
+
+    let cloned = {
+        let borrowed = first.borrow();
+        assert_eq!(borrowed.reference_count(), 2);
+        (*borrowed).clone()
+    };
+    assert_eq!(cloned, first);
+    assert!(Arc::ptr_eq(&cloned.meta().drops, &drops));
+    let erased: UFrame = cloned.into();
+    assert_eq!(erased.paddr(), first_addr);
+    assert_eq!(erased.reference_count(), 3);
+    drop(first);
+    drop(segment);
+    assert_eq!(drops.load(Ordering::Relaxed), 0);
+    drop(sibling);
+    assert_eq!(drops.load(Ordering::Relaxed), 2);
+    assert_eq!(erased.reference_count(), 1);
+    drop(erased);
+    assert_eq!(drops.load(Ordering::Relaxed), 3);
+    assert_eq!(stats().frames_in_use, before);
+    println!("MEM-RESULT frame-ownership metadata_drops=3");
+}
+
 /// The functional tests of tenant memory, in one tenant process.
 fn func_main() {
+    check_frame_ownership();
     let mut t = new_tenant();
 
     // E2a: map 2 MiB eagerly, then the tenant touches every page.
