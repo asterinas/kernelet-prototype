@@ -2357,6 +2357,9 @@ static void klet_do_fpu_save(struct klet_carrier *c, void *area, u64 len)
 	if (!area || len < klet_fpu_size || len > PAGE_SIZE)
 		return;
 	atomic_inc(&c->inst->n.fpu_swaps);
+	// Aligned kernel-owned output needs no intermediate copy.
+	if (IS_ALIGNED((unsigned long)area, 64))
+		stage = area;
 
 	memset(stage, 0, len);
 	fpregs_lock();
@@ -2378,7 +2381,8 @@ static void klet_do_fpu_save(struct klet_carrier *c, void *area, u64 len)
 			     : "memory");
 	fpregs_unlock();
 
-	memcpy(area, stage, len);
+	if (stage != area)
+		memcpy(area, stage, len);
 }
 
 static void klet_do_fpu_load(struct klet_carrier *c, const void *area, u64 len)
@@ -2387,7 +2391,8 @@ static void klet_do_fpu_load(struct klet_carrier *c, const void *area, u64 len)
 	u64 mask = klet_fpu_mask;
 
 	atomic_inc(&c->inst->n.fpu_swaps);
-	memset(stage, 0, PAGE_SIZE);
+	// A complete input covers every enabled component and the XSAVE header.
+	// Keep staging and validation so a changing source cannot bypass checks.
 	if (area && len >= klet_fpu_size && len <= PAGE_SIZE) {
 		memcpy(stage, area, len);
 		if (klet_fpu_valid(stage))

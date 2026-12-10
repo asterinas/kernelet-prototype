@@ -21,7 +21,7 @@ use crate::{abi, cpu::CpuId, time};
 struct HostHeap;
 
 const MIN_CLASS: usize = 16;
-const MAX_CLASS: usize = 1024;
+const MAX_CLASS: usize = 4096;
 const NUM_CLASSES: usize = (MAX_CLASS.ilog2() - MIN_CLASS.ilog2() + 1) as usize;
 const BLOCKS_PER_CLASS: usize = 32;
 
@@ -148,7 +148,7 @@ unsafe fn put_cached(index: usize, block: *mut u8) -> bool {
 
 /// Returns the current vCPU's cached blocks to the host.
 ///
-/// Detaches and releases at most 224 blocks with ordinary IRQs masked.
+/// Detaches and releases at most 288 blocks with ordinary IRQs masked.
 /// The mask prevents a handler's allocation from waiting for remote reclamation
 /// while this outer snapshot still excludes local maintenance.
 /// No remote vCPU is accessed or waited for, and no guest task is scheduled.
@@ -175,7 +175,6 @@ fn detach_bins(_busy: &CacheBusy) -> [Bin; NUM_CLASSES] {
 
 /// Returns one exclusively owned snapshot; no cache borrow crosses host calls.
 fn release_bins(bins: [Bin; NUM_CLASSES]) -> usize {
-    const _: () = assert!(NUM_CLASSES * BLOCKS_PER_CLASS <= abi::MEM_FREE_BATCH_MAX);
     let mut entries = [MaybeUninit::<abi::MemFree>::uninit(); NUM_CLASSES * BLOCKS_PER_CLASS];
     let mut count = 0;
     for (index, bin) in bins.into_iter().enumerate() {
@@ -194,16 +193,20 @@ fn release_bins(bins: [Bin; NUM_CLASSES]) -> usize {
         }
         debug_assert_eq!(head, 0);
     }
-    if count != 0 {
+    for batch in entries[..count].chunks(abi::MEM_FREE_BATCH_MAX) {
         // SAFETY: the detached snapshot owns distinct blocks with these backing
-        // alignments. Exactly the first `count` entries are initialized, and the
-        // host reads only that prefix. No cache borrow remains. This stack array
+        // alignments. Every entry in this batch is initialized, and the host
+        // reads only this batch. No cache borrow remains. This stack array
         // is immutable and stays at its original address across host migration.
         let released =
-            unsafe { (abi::svc().mem_free_batch)(entries.as_ptr().cast(), count as u64) };
+            unsafe { (abi::svc().mem_free_batch)(batch.as_ptr().cast(), batch.len() as u64) };
         // A rejected batch may have freed a prefix. Never retry or reuse it;
         // termination lets the host reclaim the remaining tracked allocations.
-        assert_eq!(released, count as i64, "host rejected cache release batch");
+        assert_eq!(
+            released,
+            batch.len() as i64,
+            "host rejected cache release batch"
+        );
     }
     count
 }

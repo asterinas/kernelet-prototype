@@ -66,6 +66,8 @@ module serves every kernel proper.
 
 Build products (`*.o`, `*.ko`, Kbuild's own files) are not in the repository.
 
+The FPU save service clears and saves directly into a 64-byte-aligned kernel-owned output buffer; unaligned outputs retain the staging-and-copy path. Restore always copies into the carrier's staging page and validates that stable copy before loading it. A complete valid input covers the XSAVE header and every enabled component, so it needs no preceding full-page clear. Invalid or short inputs still clear the staging page and restore initial state. These paths are shared by signal delivery, task switching and fork.
+
 ## CPU-local experiment
 
 Experimental ABI 65551 maps each carrier's stable CPU-local backing into a reserved Linux GS window. `image.c` validates the page-aligned, writable cell template and copies it after image relocation. Integer cells use one GS-relative instruction without masking guest interrupts; multiword copies use a short guest IRQ mask. Linux may schedule and migrate carriers while guest preemption guards are held. `local.c` installs and retires aliases through scheduler notifiers and flushes remote translations before backing is freed. Images and modules using other ABI versions are rejected. All syscalls enter the guest dispatcher; this branch has no direct-result descriptor or syscall bypass.
