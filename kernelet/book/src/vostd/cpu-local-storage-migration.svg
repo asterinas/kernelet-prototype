@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="565" viewBox="0 0 1200 565" role="img" aria-label="3. Host migration changes the alias; the vCPU data stays put">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#475569"/></marker></defs>
+<rect width="1200" height="565" fill="white"/>
+<g font-family="DejaVu Sans,sans-serif" fill="#0f172a">
+<text x="32" y="42" font-size="27" fill="#0f172a" font-weight="bold" text-anchor="start">3. Host migration changes the alias; the vCPU data stays put</text>
+<text x="40" y="99" font-size="21" fill="#0f172a" font-weight="bold" text-anchor="start">BEFORE: carrier A runs on CPU 0</text>
+<text x="800" y="99" font-size="21" fill="#0f172a" font-weight="bold" text-anchor="start">AFTER: carrier A runs on CPU 1</text>
+<rect x="40" y="133" width="360" height="107" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="2"/>
+<text x="220.0" y="178.48" font-size="22" fill="#0f172a" font-weight="normal" text-anchor="middle">CPU 0 GS window</text>
+<text x="220.0" y="209.48" font-size="22" fill="#0f172a" font-weight="normal" text-anchor="middle">maps vCPU A</text>
+<rect x="40" y="330" width="360" height="107" rx="9" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2"/>
+<text x="220.0" y="375.64" font-size="21" fill="#0f172a" font-weight="normal" text-anchor="middle">CPU 1 GS window</text>
+<text x="220.0" y="405.64" font-size="21" fill="#0f172a" font-weight="normal" text-anchor="middle">original / other mapping</text>
+<rect x="800" y="133" width="360" height="107" rx="9" fill="#f0fdfa" stroke="#0d9488" stroke-width="2"/>
+<text x="980.0" y="178.64" font-size="21" fill="#0f172a" font-weight="normal" text-anchor="middle">CPU 0 GS window</text>
+<text x="980.0" y="208.64" font-size="21" fill="#0f172a" font-weight="normal" text-anchor="middle">may now map carrier B</text>
+<rect x="800" y="330" width="360" height="107" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="2"/>
+<text x="980.0" y="375.8" font-size="20" fill="#0f172a" font-weight="normal" text-anchor="middle">CPU 1 GS window</text>
+<text x="980.0" y="404.8" font-size="20" fill="#0f172a" font-weight="normal" text-anchor="middle">maps vCPU A before resume</text>
+<rect x="475" y="263" width="250" height="142" rx="9" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+<text x="600.0" y="311.14" font-size="21" fill="#0f172a" font-weight="normal" text-anchor="middle">vCPU A backing</text>
+<text x="600.0" y="341.14" font-size="21" fill="#0f172a" font-weight="normal" text-anchor="middle">stable base B_A</text>
+<text x="600.0" y="371.14" font-size="21" fill="#0f172a" font-weight="normal" text-anchor="middle">value unchanged</text>
+<path d="M400,187 L437,187 L437,305 L475,305" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M800,384 L762,384 L762,359 L725,359" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M475,166 L725,166" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="600" y="126" font-size="17" fill="#475569" font-weight="normal" text-anchor="middle">sched-out / unmap / flush</text>
+<text x="600" y="205" font-size="17" fill="#475569" font-weight="normal" text-anchor="middle">sched-in / map / flush</text>
+<text x="35" y="489" font-size="18" fill="#475569" font-weight="normal" text-anchor="start">Same GS-relative instruction on CPU 1 accesses the same vCPU A data. No state is copied on migration.</text>
+<text x="35" y="527" font-size="18" fill="#475569" font-weight="normal" text-anchor="start">Keep B_A-based pointers under a guest pin. Never keep a pointer into CPU 0&#x27;s GS window.</text>
+</g></svg>

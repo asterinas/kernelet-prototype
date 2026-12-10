@@ -10,32 +10,19 @@
 //!
 //! # Finding the record without a service call
 //!
-//! `CpuId::current()` is on the hottest path there is, so it cannot be a service
-//! call. The endovisor publishes three numbers in the boot arguments:
-//!
-//! - the `gs:`-relative offset of the host's current-task pointer,
-//! - the offset of the hooks pointer inside the host's task structure,
-//! - the offset of the vCPU record from the hooks pointer.
-//!
-//! Two dependent loads then give the record. The sequence is safe at any
-//! instruction boundary: whichever processor the carrier is on, the host's
-//! current-task pointer names *this* task, and this task's hooks name this
-//! vCPU's record. Migration between the two loads changes nothing.
+//! Each host CPU has a reserved GS window. Linux's scheduling notifiers map
+//! the running carrier's stable vCPU backing there and invalidate local TLB
+//! entries before guest execution can resume. Scalar fields are accessed with
+//! one GS-relative instruction. The self pointer returns the stable backing,
+//! never the migrating alias, when an operation needs an ordinary pointer.
 //!
 //! # The mirror
 //!
-//! Every guard raises the host's own per-processor preemption count by one, with
-//! the same single instruction the host's `preempt_disable()` uses, so that the
-//! host defers an involuntary preemption of the vCPU until the kernelet's
-//! critical section ends. Dropping the last guard is a `dec` whose zero flag
-//! means "count zero and reschedule wanted" — the host folds the need-resched
-//! bit into the count, inverted, exactly so that this is one instruction — and
-//! then vOSTD asks the host to reschedule.
-//!
-//! Every `inc`/`dec`/`add`/`sub` below is a *single instruction*. That is what
-//! makes them safe: before the increment the carrier may be moved to another
-//! processor, after it it may not, so the instruction always lands on the
-//! processor the carrier is running on. Nothing may be split across a migration.
+//! With the mirror enabled, entering a guest critical section raises the
+//! host preemption count once. Nested preemption guards and IRQ masks share
+//! that one hold; leaving the final guard or mask lowers it. The mirror is an
+//! existing scheduling policy, independent of how this module addresses the
+//! vCPU region.
 
 use core::{
     arch::{asm, global_asm},
@@ -46,16 +33,12 @@ use crate::abi::{svc, BootArgs, VcpuRec, VIRQ_CONSOLE, VIRQ_KICK, VIRQ_LINES, VI
 
 static GS_CURRENT_TASK: AtomicUsize = AtomicUsize::new(0);
 static GS_PREEMPT_COUNT: AtomicUsize = AtomicUsize::new(0);
-static TASK_HOOKS_OFF: AtomicUsize = AtomicUsize::new(0);
-static HOOKS_VREC_OFF: AtomicUsize = AtomicUsize::new(0);
 static MIRROR_ON: AtomicU32 = AtomicU32::new(0);
 static IMAGE_TEXT_LO: AtomicUsize = AtomicUsize::new(0);
 static IMAGE_TEXT_HI: AtomicUsize = AtomicUsize::new(0);
 
 /// Records the host offsets. Called once, from `kernelet_entry`.
 pub(crate) fn init_host_offsets(boot: &BootArgs) {
-    TASK_HOOKS_OFF.store(boot.task_hooks_off as usize, Ordering::Relaxed);
-    HOOKS_VREC_OFF.store(boot.hooks_vrec_off as usize, Ordering::Relaxed);
     GS_PREEMPT_COUNT.store(boot.gs_preempt_count as usize, Ordering::Relaxed);
     IMAGE_TEXT_LO.store(boot.image_text_lo as usize, Ordering::Relaxed);
     IMAGE_TEXT_HI.store(boot.image_text_hi as usize, Ordering::Relaxed);
@@ -80,24 +63,19 @@ pub(crate) fn is_up() -> bool {
 /// Reads nonsense if called before `kernelet_entry`.
 #[inline(always)]
 pub(crate) fn vrec() -> &'static VcpuRec {
-    let off_task = GS_CURRENT_TASK.load(Ordering::Relaxed);
-    let task: usize;
-    // SAFETY: the offset was published by the host and names its per-processor
-    // current-task pointer, which is a valid task pointer at every instruction.
+    let ptr: usize;
+    // SAFETY: the host maps this vCPU's GS window before any guest entry.
+    // self_ptr is initialized once and names the stable backing allocation.
     unsafe {
         asm!(
-            "mov {t}, gs:[{o}]",
-            t = out(reg) task,
-            o = in(reg) off_task,
+            "mov {ptr}, gs:[{offset} + {window}]",
+            ptr = out(reg) ptr,
+            offset = const core::mem::offset_of!(VcpuRec, self_ptr),
+            window = const crate::abi::CPU_LOCAL_GS_OFFSET,
             options(nostack, readonly, preserves_flags),
         );
+        &*(ptr as *const VcpuRec)
     }
-    let hooks_slot = task + TASK_HOOKS_OFF.load(Ordering::Relaxed);
-    // SAFETY: a carrier's task always has a non-null hooks pointer, and the vCPU
-    // record is embedded in the carrier record the hooks belong to.
-    let hooks = unsafe { core::ptr::read(hooks_slot as *const usize) };
-    // SAFETY: as above.
-    unsafe { &*((hooks + HOOKS_VREC_OFF.load(Ordering::Relaxed)) as *const VcpuRec) }
 }
 
 /// Tells the endovisor the low bound of the kernelet stack the current OSTD task
@@ -117,7 +95,18 @@ pub(crate) fn current_id() -> u32 {
     if !is_up() {
         return 0;
     }
-    vrec().vcpu_id
+    let id: u32;
+    // SAFETY: the initialized GS record selects the currently executing vCPU.
+    unsafe {
+        asm!(
+            "mov {id:e}, gs:[{offset} + {window}]",
+            id = out(reg) id,
+            offset = const core::mem::offset_of!(VcpuRec, vcpu_id),
+            window = const crate::abi::CPU_LOCAL_GS_OFFSET,
+            options(nostack, readonly, preserves_flags),
+        );
+    }
+    id
 }
 
 // ---------------------------------------------------------------------------

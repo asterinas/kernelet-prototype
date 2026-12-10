@@ -59,3 +59,10 @@ module serves every kernel proper.
 | `switch.S` | `klet_switch` (the coroutine switch between a carrier's Linux stack and a kernelet stack), `klet_run_on_linux_stack`, the yield stub and the eviction exit stub | 9, 13, 14 |
 
 Build products (`*.o`, `*.ko`, Kbuild's own files) are not in the repository.
+
+`local.c` owns the per-host-CPU GS windows. Carriers prepare immutable PTEs
+before attaching their scheduling notifier. Attach and schedule-in install
+the carrier's backing; schedule-out and detach restore the original mapping.
+These transitions exclude local interrupts and invalidate local TLB contexts.
+The window address never escapes as a pointer. Final record release performs
+a synchronous all-CPU invalidation before freeing backing storage.

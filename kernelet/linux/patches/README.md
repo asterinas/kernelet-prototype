@@ -1,7 +1,6 @@
 # patches: the carrier hooks
 
-`0001-carrier-hooks.patch` is the whole change to Linux v6.12 that a kernelet
-needs; everything else is the endovisor module. It adds, behind
+`0001-carrier-hooks.patch` supplies the carrier hooks for Linux v6.12. It adds, behind
 `CONFIG_KERNELET`:
 
 - a `carrier_hooks` pointer in `struct task_struct` and a syscall-work bit, which
@@ -60,3 +59,14 @@ tree that has an older version of the patch applied is not brought up to
 date by `make patch`: the reverse dry run of the new patch fails and the
 forward one finds most of it applied already. Apply the difference by hand
 (the PIE permission-export changes were applied so) or start from a pristine tree.
+
+## GS CPU-local window
+
+`0004-gs-local-window.patch` reserves a page-aligned GS window after the
+existing stack canary without changing its offset. It forces page-backed
+per-CPU allocation, giving the endovisor dedicated vmalloc PTEs to remap.
+The window holds the shared vCPU header and at most 1 MiB of initialized cells.
+Scheduling notifiers install and remove aliases with local IRQs disabled and
+invalidate every local TLB context. Ordinary pointers always name stable
+backing. Final backing release invalidates all CPUs before freeing memory.
+The endovisor refuses kmemleak and `/proc/kcore` configurations for this mode.

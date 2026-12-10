@@ -71,7 +71,7 @@ impl<T: ?Sized, G: SpinGuardian> SpinLock<T, G> {
         // Notice the guard must be created before acquiring the lock.
         let inner_guard = G::guard();
         self.acquire_lock();
-        r2::held_inc();
+        r2::held_inc(&inner_guard);
         SpinLockGuard {
             guard: inner_guard,
             lock: self,
@@ -82,7 +82,7 @@ impl<T: ?Sized, G: SpinGuardian> SpinLock<T, G> {
     pub fn try_lock(&self) -> Option<SpinLockGuard<'_, T, G>> {
         let inner_guard = G::guard();
         if self.try_acquire_lock() {
-            r2::held_inc();
+            r2::held_inc(&inner_guard);
             let lock_guard = SpinLockGuard {
                 guard: inner_guard,
                 lock: self,
@@ -178,7 +178,7 @@ impl<T: ?Sized, G: SpinGuardian> DerefMut for SpinLockGuard<'_, T, G> {
 impl<T: ?Sized, G: SpinGuardian> Drop for SpinLockGuard<'_, T, G> {
     fn drop(&mut self) {
         self.lock.release_lock();
-        r2::held_dec();
+        r2::held_dec(&self.guard);
     }
 }
 
@@ -202,17 +202,18 @@ pub(crate) mod r2 {
 
     /// Called with the lock's guard (which pins the vCPU) already taken.
     #[inline(always)]
-    pub(crate) fn held_inc() {
+    pub(crate) fn held_inc(guard: &impl crate::task::atomic_mode::AsAtomicModeGuard) {
         if crate::vcpu::is_up() {
-            SPIN_HELD.store(SPIN_HELD.load() + 1);
+            SPIN_HELD
+                .checked_add_with(guard, 1)
+                .expect("spin-lock depth overflow");
         }
     }
 
     #[inline(always)]
-    pub(crate) fn held_dec() {
+    pub(crate) fn held_dec(guard: &impl crate::task::atomic_mode::AsAtomicModeGuard) {
         if crate::vcpu::is_up() {
-            let n = SPIN_HELD.load();
-            SPIN_HELD.store(n.saturating_sub(1));
+            SPIN_HELD.saturating_sub_with(guard, 1);
         }
     }
 

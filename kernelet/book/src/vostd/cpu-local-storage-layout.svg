@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="610" viewBox="0 0 1200 610" role="img" aria-label="1. Initialize once; keep separate state for every vCPU">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#475569"/></marker></defs>
+<rect width="1200" height="610" fill="white"/>
+<g font-family="DejaVu Sans,sans-serif" fill="#0f172a">
+<text x="32" y="42" font-size="27" fill="#0f172a" font-weight="bold" text-anchor="start">1. Initialize once; keep separate state for every vCPU</text>
+<text x="35" y="95" font-size="22" fill="#0f172a" font-weight="bold" text-anchor="start">Sandbox image</text>
+<rect x="35" y="120" width="285" height="185" rx="9" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2"/>
+<text x="177.5" y="190.3" font-size="20" fill="#0f172a" font-weight="normal" text-anchor="middle">.cpu_local template</text>
+<text x="177.5" y="219.3" font-size="20" fill="#0f172a" font-weight="normal" text-anchor="middle">relocated initial values</text>
+<text x="177.5" y="248.3" font-size="20" fill="#0f172a" font-weight="normal" text-anchor="middle">same cell offsets</text>
+<text x="35" y="345" font-size="18" fill="#475569" font-weight="normal" text-anchor="start">Template is not the live cell.</text>
+<text x="35" y="373" font-size="17" fill="#475569" font-weight="normal" text-anchor="start">Copy once before first guest entry.</text>
+<text x="490" y="95" font-size="21" fill="#0f172a" font-weight="bold" text-anchor="start">vCPU 0 / carrier A</text>
+<rect x="490" y="120" width="310" height="130" rx="9" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+<text x="645.0" y="164.12" font-size="18" fill="#0f172a" font-weight="normal" text-anchor="middle">VcpuRec header</text>
+<text x="645.0" y="191.12" font-size="18" fill="#0f172a" font-weight="normal" text-anchor="middle">id, IRQ flag, preempt word</text>
+<text x="645.0" y="218.12" font-size="18" fill="#0f172a" font-weight="normal" text-anchor="middle">self_ptr = B_A</text>
+<rect x="490" y="263" width="310" height="57" rx="9" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2"/>
+<text x="645.0" y="297.28" font-size="17" fill="#0f172a" font-weight="normal" text-anchor="middle">padding to one page</text>
+<text x="490" y="350" font-size="18" fill="#2563eb" font-weight="normal" text-anchor="start">B_A + 0x1000</text>
+<rect x="490" y="368" width="310" height="100" rx="9" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+<text x="645.0" y="410.46" font-size="19" fill="#0f172a" font-weight="normal" text-anchor="middle">private copy of cells</text>
+<text x="645.0" y="438.46" font-size="19" fill="#0f172a" font-weight="normal" text-anchor="middle">SPIN_HELD = 1</text>
+<text x="490" y="500" font-size="17" fill="#475569" font-weight="normal" text-anchor="start">stable host virtual allocation</text>
+<text x="850" y="95" font-size="21" fill="#0f172a" font-weight="bold" text-anchor="start">vCPU 1 / carrier B</text>
+<rect x="850" y="120" width="310" height="130" rx="9" fill="#f0fdfa" stroke="#0d9488" stroke-width="2"/>
+<text x="1005.0" y="164.12" font-size="18" fill="#0f172a" font-weight="normal" text-anchor="middle">VcpuRec header</text>
+<text x="1005.0" y="191.12" font-size="18" fill="#0f172a" font-weight="normal" text-anchor="middle">id, IRQ flag, preempt word</text>
+<text x="1005.0" y="218.12" font-size="18" fill="#0f172a" font-weight="normal" text-anchor="middle">self_ptr = B_B</text>
+<rect x="850" y="263" width="310" height="57" rx="9" fill="#f1f5f9" stroke="#94a3b8" stroke-width="2"/>
+<text x="1005.0" y="297.28" font-size="17" fill="#0f172a" font-weight="normal" text-anchor="middle">padding to one page</text>
+<text x="850" y="350" font-size="18" fill="#0d9488" font-weight="normal" text-anchor="start">B_B + 0x1000</text>
+<rect x="850" y="368" width="310" height="100" rx="9" fill="#f0fdfa" stroke="#0d9488" stroke-width="2"/>
+<text x="1005.0" y="410.46" font-size="19" fill="#0f172a" font-weight="normal" text-anchor="middle">private copy of cells</text>
+<text x="1005.0" y="438.46" font-size="19" fill="#0f172a" font-weight="normal" text-anchor="middle">SPIN_HELD = 0</text>
+<text x="850" y="500" font-size="17" fill="#475569" font-weight="normal" text-anchor="start">stable host virtual allocation</text>
+<path d="M320,176 L400,176 L400,410 L490,410" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M320,210 L365,210 L365,546 L1180,546 L1180,418 L1160,418" fill="none" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="35" y="583" font-size="17" fill="#475569" font-weight="normal" text-anchor="start">B_A and B_B remain fixed while their carriers move between host CPUs. Physical pages need not be contiguous.</text>
+</g></svg>

@@ -17,6 +17,7 @@
 #define _KLET_ENDOVISOR_H
 
 #include <linux/atomic.h>
+#include <asm/pgtable_types.h>
 #include <linux/hrtimer.h>
 #include <linux/kfifo.h>
 #include <linux/workqueue.h>
@@ -36,7 +37,7 @@
 /* The image ABI. Mirrors vostd/src/abi.rs; keep the two in step.     */
 /* ------------------------------------------------------------------ */
 
-#define KLET_ABI_VERSION 9ULL
+#define KLET_ABI_VERSION 11ULL
 #define KLET_BOOT_STABLE_TSC BIT(0)
 #define KLET_BOOT_FOUR_LEVEL_PT BIT(1)
 #define KLET_BOOT_AGENT_XFER BIT(2)
@@ -220,6 +221,8 @@ struct klet_vcpu_rec {
 	/* Timer samples since the guest last consumed them, split by interrupted mode. */
 	atomic64_t kernel_ticks;
 	atomic64_t user_ticks;
+	// The stable backing address, recovered without exposing a segment alias.
+	u64 self_ptr;
 };
 
 /*
@@ -281,7 +284,16 @@ struct klet_entry_table {
 	void (*virq_entry)(void);
 	u32 max_vcpus;
 	u32 boot_requirements;
+	// Bounds of the initialized template copied into each vCPU region.
+	const void *cpu_local_start;
+	const void *cpu_local_end;
 };
+
+#define KLET_CPU_LOCAL_OFFSET PAGE_SIZE
+#define KLET_CPU_LOCAL_MAX (1UL << 20)
+#define KLET_LOCAL_GS_OFFSET 4096
+#define KLET_LOCAL_PAGES \
+	((KLET_CPU_LOCAL_OFFSET + KLET_CPU_LOCAL_MAX) / PAGE_SIZE)
 
 /* Return values of the user_run service. */
 #define KLET_RUN_SYSCALL 0ULL
@@ -390,11 +402,12 @@ struct klet_tls {
 };
 
 struct klet_carrier {
-	/* Must be first: the published hooks->vrec offset assumes nothing, but
-	 * keeping the hooks first makes the two offsets easy to read. */
+	// Host callbacks recover the carrier from its embedded hooks.
 	struct carrier_event_hooks hooks;
-	/* The shared record. Its offset from `hooks` is in the boot arguments. */
-	struct klet_vcpu_rec vrec;
+	// The page-aligned ABI record followed by private CPU-local cell backing.
+	struct klet_vcpu_rec *vrec;
+	pte_t local_ptes[KLET_LOCAL_PAGES];
+	unsigned int local_pages;
 
 	struct klet_inst *inst; /* a reference, for as long as the record lives */
 	struct task_struct *task;
@@ -566,6 +579,7 @@ struct klet_kind {
 	struct klet_image_segment segments[KLET_IMAGE_SEGMENTS];
 	struct klet_image_reloc *relocs;
 	u64 entry_offset;
+	u64 cpu_local_offset, cpu_local_size;
 	u32 max_vcpus;
 	u32 boot_requirements;
 	size_t text_size, data_size; // Shared and private mapped bytes.
@@ -767,12 +781,12 @@ static inline struct klet_carrier *klet_current_carrier(void)
  */
 static inline u32 klet_guards(struct klet_carrier *c)
 {
-	return READ_ONCE(c->vrec.preempt_info) & KLET_PREEMPT_GUARD_MASK;
+	return READ_ONCE(c->vrec->preempt_info) & KLET_PREEMPT_GUARD_MASK;
 }
 
 static inline bool klet_irq_off(struct klet_carrier *c)
 {
-	return READ_ONCE(c->vrec.irq_off) != 0;
+	return READ_ONCE(c->vrec->irq_off) != 0;
 }
 
 /* The kernelet is in a critical section. */
@@ -784,7 +798,7 @@ static inline bool klet_critical(struct klet_carrier *c)
 /* Linux's preemption count currently includes the kernelet's one. */
 static inline bool klet_mirrored(struct klet_carrier *c)
 {
-	return READ_ONCE(c->vrec.mirrored) != 0;
+	return READ_ONCE(c->vrec->mirrored) != 0;
 }
 
 /*
@@ -964,5 +978,12 @@ void klet_sched_attach(struct klet_carrier *c);
 void klet_sched_detach(struct klet_carrier *c);
 void klet_do_on_spin(struct klet_carrier *c);
 void klet_kick_remote(struct klet_carrier *c);
+
+int klet_local_init(void);
+void klet_local_exit(void);
+void klet_local_free(struct klet_carrier *c);
+int klet_local_prepare(struct klet_carrier *c, size_t size);
+void klet_local_map(struct klet_carrier *c);
+void klet_local_unmap(struct klet_carrier *c);
 
 #endif /* _KLET_ENDOVISOR_H */

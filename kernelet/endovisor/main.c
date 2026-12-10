@@ -172,8 +172,8 @@ int klet_publish_host_offsets(struct klet_inst *inst)
 	inst->boot.gs_current_task = off_cur;
 	inst->boot.gs_preempt_count = off_pc;
 	inst->boot.task_hooks_off = offsetof(struct task_struct, carrier_hooks);
-	inst->boot.hooks_vrec_off = offsetof(struct klet_carrier, vrec) -
-				    offsetof(struct klet_carrier, hooks);
+	inst->boot.hooks_vrec_off =
+		0; // Reserved: vOSTD uses FS-relative access.
 
 	pr_info("kernelet: sandbox %d: host offsets: gs:current %#llx, gs:preempt_count %#llx, task->carrier_hooks +%llu, hooks->vrec +%llu\n",
 		inst->slot, inst->boot.gs_current_task,
@@ -360,7 +360,7 @@ static int klet_load_binary(struct linux_binprm *bprm)
 	inst->vcpus[vcpu] = c;
 	// A holder can queue console input before the boot carrier arrives.
 	if (vcpu == 0 && !kfifo_is_empty(&inst->console_input))
-		atomic_or(KLET_VIRQ_CONSOLE, &c->vrec.pending);
+		atomic_or(KLET_VIRQ_CONSOLE, &c->vrec->pending);
 	inst->vslot[vcpu].pid = current->pid;
 	first = !inst->started;
 	inst->started = true;
@@ -608,6 +608,12 @@ static int __init klet_init(void)
 	if (!klet_wq)
 		return -ENOMEM;
 
+	err = klet_local_init();
+	if (err) {
+		destroy_workqueue(klet_wq);
+		return err;
+	}
+
 	klet_evict_init();
 	klet_watch_init();
 	klet_sched_init();
@@ -616,6 +622,7 @@ static int __init klet_init(void)
 	if (err) {
 		unregister_binfmt(&klet_format);
 		klet_sched_exit();
+		klet_local_exit();
 		klet_watch_exit();
 		klet_evict_exit();
 		destroy_workqueue(klet_wq);
@@ -641,6 +648,7 @@ static void __exit klet_exit(void)
 	klet_watch_exit();
 	klet_evict_exit();
 	klet_sched_exit();
+	klet_local_exit();
 
 	for (i = 0; i < KLET_MAX_SANDBOXES; i++)
 		if (klet_sandboxes[i])

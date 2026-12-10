@@ -50,4 +50,5 @@
 
 # vOSTD
 
-- [vOSTD API](vostd/README.md)
+- [vOSTD overview](vostd/README.md)
+    - [CPU-local storage](vostd/cpu-local-storage.md)

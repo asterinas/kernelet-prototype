@@ -8,6 +8,8 @@ from pathlib import Path
 
 ENTRY_PREFIX = struct.Struct('<QQQQ')  # ABI version and three callbacks
 ENTRY_METADATA = struct.Struct('<II')
+ENTRY_LOCAL = struct.Struct('<QQ')
+CPU_LOCAL_MAX = 1024 * 1024
 KLET_BOOT_STABLE_TSC = 1 << 0
 KLET_BOOT_FOUR_LEVEL_PT = 1 << 1
 KLET_BOOT_AGENT_XFER = 1 << 2
@@ -55,7 +57,7 @@ def check(path):
                 return off + va - lo
         raise ValueError(f'address range {va:#x}+{size:#x} is not in an allowed load segment')
     # Entry is an object, not the initial instruction pointer: ABI + three callbacks and the CPU limit.
-    entry_offset = segment(entry, ENTRY_PREFIX.size + ENTRY_METADATA.size, writable=True, file_backed=True)
+    entry_offset = segment(entry, ENTRY_PREFIX.size + ENTRY_METADATA.size + ENTRY_LOCAL.size, writable=True, file_backed=True)
     abi_header = Path(__file__).resolve().parents[1] / 'endovisor/kernelet.h'
     abi_version = re.search(r'^#define\s+KLET_ABI_VERSION\s+([0-9]+)ULL\s*$', abi_header.read_text(), re.MULTILINE)
     if abi_version is None:
@@ -111,6 +113,13 @@ def check(path):
         target = relocations.get(entry + delta)
         if target is None or not loads[0][0] <= target < loads[0][1]:
             raise ValueError('entry callback is not relocated into executable code')
+    local_fields = entry + ENTRY_PREFIX.size + ENTRY_METADATA.size
+    start, end = (relocations.get(local_fields + i * 8) for i in range(2))
+    if start is None or end is None:
+        raise ValueError('CPU-local bounds must have relative relocations')
+    if start % 4096 or end < start or end - start > CPU_LOCAL_MAX:
+        raise ValueError('invalid CPU-local template bounds')
+    segment(start, end - start + 1, writable=True, file_backed=True)
     print(f'image: {path}: ET_DYN, {len(loads)} load segments, {count} RELATIVE relocations, {len(data)} file bytes, {loads[-1][1]} bytes virtual span')
 
 

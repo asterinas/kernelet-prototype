@@ -13,12 +13,9 @@
 //! - [`SpaceRec`], one per address space: its root and its range-lock words;
 //! - [`MemStats`], counters of the host's memory paths, for the tests.
 //!
-//! vOSTD calls no Linux symbol. Everything it needs from the host arrives
-//! through [`Services`], except the four host offsets in [`BootArgs`] (where the
-//! current-task pointer and the preemption count sit in the per-CPU area, where
-//! a task's hooks pointer sits in its `task_struct`, and where the vCPU record
-//! sits from the hooks) that let it find its own [`VcpuRec`] and mirror its guard
-//! depth into the host's preemption count without a call.
+//! vOSTD calls no Linux symbol. Services supply host operations. A reserved GS window
+//! identifies the current vCPU region; the published GS preemption-count offset supports
+//! the existing guard mirror independently of CPU-local addressing.
 
 use core::{
     cell::UnsafeCell,
@@ -28,7 +25,10 @@ use core::{
 use crate::arch::trap::RawUserContext;
 
 /// The base image ABI. An image declares required table extensions in its boot requirements.
-pub const KLET_ABI_VERSION: u64 = 9;
+pub const KLET_ABI_VERSION: u64 = 11;
+
+/// Fixed displacement of the host CPU-local alias in the kernel GS area.
+pub(crate) const CPU_LOCAL_GS_OFFSET: usize = 4096;
 
 const KLET_BOOT_STABLE_TSC: u32 = 1 << 0;
 const KLET_BOOT_FOUR_LEVEL_PT: u32 = 1 << 1;
@@ -60,7 +60,7 @@ pub struct BootArgs {
     pub gs_preempt_count: u64,
     /// The byte offset of the hooks pointer inside the host's task structure.
     pub task_hooks_off: u64,
-    /// The byte offset of the vCPU record from the hooks pointer.
+    /// Reserved for the former embedded vCPU-record offset; must be zero.
     pub hooks_vrec_off: u64,
     /// The size in bytes of a floating-point save area.
     pub fpu_area_size: u64,
@@ -252,10 +252,14 @@ pub struct EntryTable {
     pub max_vcpus: u32,
     /// Host facilities required by this image. Bit zero requests a stable TSC.
     pub boot_requirements: u32,
+    /// Start of the initialized CPU-local cell template in this image.
+    pub cpu_local_start: *const u8,
+    /// End of the template, excluding the linker sentinel byte.
+    pub cpu_local_end: *const u8,
 }
 
-// SAFETY: the table is read-only after link time and contains only function
-// pointers and an integer.
+// SAFETY: the table and referenced template bounds are immutable after linking.
+// Mutable CPU-local values live in independent per-vCPU allocations.
 unsafe impl Sync for EntryTable {}
 
 /// One virtual CPU's record: a page the endovisor allocates and both sides
@@ -312,6 +316,8 @@ pub struct VcpuRec {
     pub kernel_ticks: AtomicU64,
     /// Undelivered hardware timer samples that interrupted guest userspace.
     pub user_ticks: AtomicU64,
+    /// Stable backing address for this record and its following cell region.
+    pub self_ptr: u64,
 }
 
 // SAFETY: every field the kernelet writes belongs to the one virtual CPU that
@@ -337,6 +343,8 @@ pub static kernelet_entry_table: EntryTable = EntryTable {
     vcpu_entry: crate::vcpu_entry,
     virq_entry: crate::vcpu::klet_virq_entry,
     max_vcpus: crate::cpu::MAX_CPUS as u32,
+    cpu_local_start: core::ptr::addr_of!(crate::cpu::local::__cpu_local_start),
+    cpu_local_end: core::ptr::addr_of!(crate::cpu::local::__cpu_local_end),
     boot_requirements: KLET_BOOT_FOUR_LEVEL_PT
         | KLET_BOOT_AGENT_XFER
         | if cfg!(feature = "require-stable-tsc") {

@@ -2,15 +2,15 @@
 
 **Building Kernelets on Linux** explains the design and implementation of the **kernelet**: a complete OS kernel that runs *inside* another kernel, and does so *safely*.
 
-The book is organized around an introduction, system design, and the interfaces exposed by the three main components:
+The book is organized around an introduction, shared system design, and chapters organized by component:
 
 | Part | What it covers |
 |---|---|
 | [Introduction](introduction/README.md) | Motivation, terminology, and the Hello World kernel |
 | [Design](design/README.md) | The accepted design and implementation, including mechanisms that require several components to cooperate |
-| [Endovisor](endovisor/README.md) | The UAPI exposed to host programs and the host services exposed to vOSTD |
-| [runkl](runkl/README.md) | The command-line interface exposed to users |
-| [vOSTD](vostd/README.md) | The Rust API exposed to kernelet kernel code |
+| [Endovisor](endovisor/README.md) | Endovisor design, its host-program UAPI, and its services for vOSTD |
+| [runkl](runkl/README.md) | Runtime design and the command-line interface exposed to users |
+| [vOSTD](vostd/README.md) | Rust API design and the underlying mechanisms that implement it |
 
 [Design proposals](design/proposals/README.md) live within Design. They develop and review optimizations, alternatives, and new material. A proposal is not a promise about the accepted design or the implementation's behavior. Accepted proposals are incorporated into the relevant chapters and, where applicable, the implementation. Declined or withdrawn proposals remain available with the reasons for the decision.
 
@@ -22,7 +22,7 @@ To build and boot the example kernel, follow [Building and running](https://gith
 
 **Design explains how and why the system works:** principles, tradeoffs, implementation mechanisms, and cooperation between components. Its UAPI and ABI chapters explain interface design through selected details and simplified examples; they are not complete specifications.
 
-**Endovisor, runkl, and vOSTD define the interfaces each component exposes.** Their API references and specifications state the contract: operations, types, behavior, errors, caller requirements, and compatibility limits, including binary layouts and calling conventions for ABIs. These specifications stand on their own; design chapters provide supporting rationale.
+**Component chapters explain their API design and implementation mechanisms.** Cross-component cooperation is explained with the component whose API or behavior it implements. Concrete API references and specifications remain distinct documents and state the contract: operations, types, behavior, errors, caller requirements, and compatibility limits, including binary layouts and calling conventions for ABIs. These specifications stand on their own; design chapters provide supporting rationale.
 
 ## Who this is for
 
