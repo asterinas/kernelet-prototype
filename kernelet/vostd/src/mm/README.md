@@ -13,3 +13,5 @@ The independent maintenance entry can reclaim free backing while ordinary guest 
 `CursorMut::copy_from` clones RAM frame references into a distinct destination space and applies the caller's permission operation to both spaces. It holds both cursor range locks and submits at most 64 maps or protections per synchronous Linux service. Holes remain empty; unreadable mappings use the existing withheld-set path. Permission changes are committed before the corresponding child maps, but the caller must still flush the source TLB and wait for direct-map readers before publishing the child. Each successfully installed mapping takes one frame reference, including a completed prefix if a later update fails.
 
 `frame.rs` stores a stable grant metadata index in each `Frame` handle. Cloning, borrowing, metadata access and reference release use that index directly; raw page-table tokens remain physical addresses and are validated when converted back to handles.
+
+Grant address lookup first tries the physical offset from the first grant page and accepts it only when the indexed address matches exactly. Fragmented grants retain binary search as a fallback.

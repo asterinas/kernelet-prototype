@@ -35,6 +35,13 @@ struct Grant {
 
 impl Grant {
     fn index(&self, paddr: Paddr) -> Option<usize> {
+        // Contiguous grant pages have the same physical and metadata offset.
+        // Check the exact address before accepting this shortcut; a fragmented
+        // grant still uses the sorted array lookup below.
+        let candidate = paddr.checked_sub(self.paddrs[0])? / mm::PAGE_SIZE;
+        if self.paddrs.get(candidate) == Some(&paddr) {
+            return Some(candidate);
+        }
         self.paddrs.binary_search(&paddr).ok()
     }
 }
