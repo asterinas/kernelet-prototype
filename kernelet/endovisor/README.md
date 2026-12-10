@@ -44,7 +44,7 @@ module serves every kernel proper.
 |---|---|---|
 | `klet_watch` | 1 | the per-processor watch timer: the kernelet's tick, the delivery of virtual interrupts into kernelet code, and the bound on a critical section; `make -C poc yield` turns it off for its control boot |
 | `klet_mirror` | 0 | This experimental vOSTD requires mirroring disabled and rejects a nonzero `mirror_preempt` at boot. |
-| `klet_test_hooks` | 0 | the test hook: a `vm_map` whose protection carries `KLET_PROT_TEST_SLEEP` sleeps in Linux; `make -C poc mem-conc` turns it on |
+| `klet_test_hooks` | 0 | runs the grant membership self-test (empty and fragmented arrays, holes, misaligned and out-of-range addresses), then enables the test hook: a `vm_map` whose protection carries `KLET_PROT_TEST_SLEEP` sleeps in Linux; `make -C poc mem-conc` turns it on |
 | `klet_test_sleep_ms` | 20 | how long such a `vm_map` sleeps, in milliseconds |
 
 ## Files
@@ -98,3 +98,5 @@ Ordinary IRQ delivery takes precedence over independent maintenance and services
 Experimental ABI 65551 places ordinary upcalls on the current Task's interrupt stack, published alongside its normal stack limit. It excludes redirects while SP is on that interrupt stack, including its return tail. Bootstrap uses the carrier maintenance stack and does not schedule from ordinary interrupt return. The normal stack must retain 16 KiB of Linux entry reserve; this is not a guarantee for exhausted stacks.
 
 The fork batching experiment uses image ABI 65551. `vm_update_batch` retains one space reference and mmap read lock for at most 64 mapping or protection updates. It snapshots and validates each descriptor, retains the existing PFN insertion and protection helpers, and returns the successfully completed prefix. It does not flush the TLB. `BATCHSTATS` reports calls and updated pages separately; the existing map and protection counters continue to count individual page operations.
+
+Grant membership checks first validate an address-derived candidate against the immutable sorted grant array. An exact match establishes ownership; other addresses use inline binary search. The candidate index is bounds checked and speculation clamped. Fragmented grants retain the same membership semantics.

@@ -31,6 +31,7 @@
 #include <linux/random.h>
 #include <linux/sched/mm.h>
 #include <linux/module.h>
+#include <linux/nospec.h>
 #include <linux/poll.h>
 #include <uapi/linux/pidfd.h>
 #include <linux/net.h>
@@ -672,11 +673,66 @@ static int compare_paddr(const void *a, const void *b)
 	return (x > y) - (x < y);
 }
 
+// Checks membership in the immutable sorted grant address array.
+static bool klet_grant_contains(const u64 *pages, size_t count, u64 paddr)
+{
+	if (count && paddr >= pages[0]) {
+		u64 index = (paddr - pages[0]) >> PAGE_SHIFT;
+
+		// Only an exact match establishes ownership, even across grant holes.
+		if (index < count) {
+			index = array_index_nospec(index, count);
+			if (pages[index] == paddr)
+				return true;
+		}
+	}
+	// Keep the known comparator inline instead of calling it through a pointer.
+	return __inline_bsearch(&paddr, pages, count, sizeof(paddr),
+				compare_paddr) != NULL;
+}
+
 bool klet_owns_frame(struct klet_inst *inst, u64 paddr)
 {
-	return bsearch(&paddr, inst->grant_pages,
-		       inst->memory_initial >> PAGE_SHIFT, sizeof(paddr),
-		       compare_paddr) != NULL;
+	return klet_grant_contains(inst->grant_pages,
+				   inst->memory_initial >> PAGE_SHIFT, paddr);
+}
+
+// Tests prefix hits, fragmented grants and rejected addresses before test boots.
+int klet_test_grant_lookup(void)
+{
+	static const u64 pages[] = { 0x2000, 0x3000, 0x4000, 0x8000, 0x9000 };
+	static const struct {
+		u64 paddr;
+		bool is_present;
+	} cases[] = {
+		{ .paddr = 0x0, .is_present = false },
+		{ .paddr = 0x1000, .is_present = false },
+		{ .paddr = 0x2000, .is_present = true },
+		{ .paddr = 0x2001, .is_present = false },
+		{ .paddr = 0x3000, .is_present = true },
+		{ .paddr = 0x4000, .is_present = true },
+		{ .paddr = 0x5000, .is_present = false },
+		{ .paddr = 0x6000, .is_present = false },
+		{ .paddr = 0x8000, .is_present = true },
+		{ .paddr = 0x9000, .is_present = true },
+		{ .paddr = 0xa000, .is_present = false },
+		{ .paddr = U64_MAX, .is_present = false },
+	};
+	size_t i;
+
+	if (klet_grant_contains(NULL, 0, 0))
+		return -EINVAL;
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		if (klet_grant_contains(pages, ARRAY_SIZE(pages),
+					cases[i].paddr) !=
+		    cases[i].is_present) {
+			pr_err("kernelet: grant lookup self-test failed at case %zu\n",
+			       i);
+			return -EINVAL;
+		}
+	}
+	pr_info("kernelet: grant lookup self-test passed\n");
+	return 0;
 }
 
 static void free_grant(u64 *pages, unsigned long count)

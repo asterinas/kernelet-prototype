@@ -943,6 +943,7 @@ static inline bool klet_in_kernelet(struct klet_carrier *c)
 }
 
 bool klet_owns_frame(struct klet_inst *inst, u64 paddr);
+int klet_test_grant_lookup(void);
 
 // Is `ip` inside this sandbox's executable image mapping?
 static inline bool klet_in_image_text(struct klet_inst *inst, unsigned long ip)

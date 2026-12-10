@@ -610,6 +610,12 @@ static int __init klet_init(void)
 	return -EINVAL;
 #endif
 
+	if (klet_test_hooks) {
+		err = klet_test_grant_lookup();
+		if (err)
+			return err;
+	}
+
 	err = klet_fpu_init();
 	if (err)
 		return err;
